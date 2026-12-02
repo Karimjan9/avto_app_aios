@@ -143,8 +143,7 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
   }
 
   Future<void> _recoverPhoto() async {
-    if (kIsWeb ||
-        defaultTargetPlatform != TargetPlatform.android ||
+    if (defaultTargetPlatform != TargetPlatform.android ||
         widget.pickImage != null ||
         !_controller.isAuthenticated) {
       return;

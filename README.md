@@ -209,8 +209,7 @@ esa multipart qo'shimchalarini ham sig'dirishi kerak. Bu o'zgarish lokal kod va
 testlarga tatbiq etilgan; production serverga avtomatik deploy qilinmaydi.
 
 Android backup o'chirilgan; iOS uchun keychain entitlement hamda foto
-ruxsati matnlari qo'shilgan. Secure storage uchun web build HTTPS yoki localhost
-orqali ochiladi. Galereya/ruxsatlar va iOS signing yakuniy qurilmada ham
+ruxsati matnlari qo'shilgan. Galereya/ruxsatlar va iOS signing yakuniy qurilmada ham
 tekshiriladi. Paket yo'riqnomalari:
 [flutter_secure_storage](https://pub.dev/packages/flutter_secure_storage),
 [image_picker](https://pub.dev/packages/image_picker).

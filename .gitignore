@@ -56,5 +56,8 @@ app.*.map.json
 *.keystore
 android/key.properties
 
-# Local design renders and browser verification profiles
+# Local design renders
 /design-previews/
+
+# Application targets are Android and iOS.
+/web/
