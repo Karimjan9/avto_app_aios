@@ -55,3 +55,6 @@ app.*.map.json
 *.jks
 *.keystore
 android/key.properties
+
+# Local design renders and browser verification profiles
+/design-previews/

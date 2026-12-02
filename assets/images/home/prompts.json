@@ -1,0 +1,17 @@
+{
+  "tool": "Built-in image_gen",
+  "assets": [
+    {
+      "file": "shortcuts.png",
+      "prompt": "Use case: product-mockup. Create a production mobile automobile marketplace asset sprite sheet, 5 columns and 2 rows, overall aspect ratio 5:2. TEN EQUALLY SIZED SQUARE photograph tiles filling entire canvas edge to edge, absolutely NO gutters borders labels text circles UI. Every object centrally composed with breathing room for later circular clipping. Row1 left to right: 1 elegant black car key with small gold Chevrolet bowtie on dark grey leather; 2 wooden auction gavel with base on dark grey desk; 3 modern glass Chevrolet car dealership facade; 4 small dash camera mounted inside vehicle with blurred road behind; 5 neat vehicle purchase document and black pen with NO legible text. Row2 left to right: 1 silver brake rotor with red caliper; 2 black automotive suspension coil shock absorber; 3 automotive alternator silver black; 4 yellow pleated cylindrical engine oil filter; 5 closeup silver car front bumper. Realistic studio photography, premium material detail, muted silver grey palette, soft lighting, no typography. Grid coordinates exact even 5x2 layout."
+    },
+    {
+      "file": "cars-banner.png",
+      "prompt": "Use case: ads-marketing. Production artwork for a mobile auto marketplace shallow banner. Wide landscape 4:1 aspect ratio. Soft graphite grey studio gradient background. Right 55 percent shows large silver Chevrolet Cobalt style sedan front three-quarter view facing left, headlights and gold bowtie, car crops slightly off right/bottom edge. LEFT 45 percent empty dark grey space for text added natively in app. Premium photorealistic studio photography, silver vehicle with black window reflections, restrained contrast. No text, no typography, no button, no UI, no border."
+    },
+    {
+      "file": "parts-banner.png",
+      "prompt": "Use case: ads-marketing. Production artwork for a mobile auto parts marketplace shallow banner. Wide landscape 4:1 aspect ratio. Soft graphite grey studio gradient background. Right 55 percent shows maintenance parts arranged on studio floor: one tall yellow pleated oil filter, black spin-on oil filter and two silver spark plugs in front. LEFT 45 percent empty dark grey space for text added natively in app. Premium photorealistic product photography, restrained contrast, realistic industrial materials. No text, no typography, no button, no UI, no border."
+    }
+  ]
+}

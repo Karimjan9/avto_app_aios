@@ -1,6 +1,9 @@
+include: package:flutter_lints/flutter.yaml
+
 analyzer:
   exclude:
+    - design-previews/**
     - build/**
     - android/**
     - ios/**
-include: package:flutter_lints/flutter.yaml
+    - web/**

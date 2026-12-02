@@ -1,87 +1,274 @@
-# Avto market — Flutter
+# Avto
 
-Android va iOS uchun bitta Flutter ilovasi. Umumiy Dart kodi `lib/`, platforma loyihalari `android/` va `ios/` ichida. Ilova Flutter ekranlarini ishlatadi; saytni WebView yoki havola orqali ochmaydi. Marketplace sayti alohida `../platform` loyihasida qoladi.
+Android va iOS uchun Flutter ilovasi.
 
-Boshlang'ich ilova umumiy Laravel backenddan JSON API orqali kategoriya va e'lonlarni oladi. Rasmlar ham serverdan yuklanadi. Kategoriya filtri, yangilash va qayta urinish mavjud. Kirish, e'lon yaratish, chat va to'lov ekranlari hali qo'shilmagan.
+## Muhit
 
-## Windows muhiti
+- Flutter **3.50.1 stable**, Dart **3.14.0** (shu versiyada tekshiriladi).
+- Android **7.0 / API 24 va yuqori**; Android SDK 36, JDK 17 yoki undan yangi.
+- iOS **15.0 va yuqori**; iOS build uchun macOS va Flutter bilan mos Xcode kerak.
+- `pubspec.lock` faylini saqlang: boshqa kompyuter ham bir xil paketlarni oladi.
 
-- Flutter **3.50.1**, Dart **3.14.0**.
-- Microsoft OpenJDK **21**.
-- Android SDK: API **36**, Build Tools **36.0.0**, NDK **28.2.13676358**, platform tools va emulator.
-- VS Code: `Dart-Code.flutter`, `Dart-Code.dart-code`.
-- Vositalar katalogi: `C:\x_programs\avto-toolchain` (`AVTO_TOOLCHAIN_HOME` bilan boshqa katalog tanlanadi).
-
-`dev.ps1` kerakli `PATH`, `JAVA_HOME` va `ANDROID_HOME` qiymatlarini joriy terminal uchun tayyorlaydi. Foydalanuvchi muhitidagi yangi yo'llarni ko'rish uchun VS Code va terminalni qayta oching.
-
-Yangi Windows kompyuterida Git va VS Code o'rnatilgach, `app` ichida:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
+```sh
+flutter doctor -v
+flutter pub get
+flutter analyze
+flutter test
 ```
 
-Skript `toolchain.windows.json` dagi versiyalarni o'rnatadi, JDK/Android arxivlarining SHA-256 summalarini va Flutter Git commitini tekshiradi. Android SDK paketlari va `Avto_API_36` virtual qurilmasini tayyorlaydi. Mavjud vositalardan qayta foydalanadi.
+`test/mobile_platform_test.dart` Android va iOS rejimlarida birinchi ochilish,
+saqlangan til, ortga qaytish va klaviatura ochilgandagi chatni tekshiradi.
+Widget testlar haqiqiy qurilmada native plagin va o'rnatish sinovining o'rnini bosmaydi.
 
-## Android ilovasini ishga tushirish
+## Android
 
-VS Code'da ushbu loyiha papkasini yoki umumiy `Avto.code-workspace` ni oching. Avval `App: Android emulator` vazifasini ishga tushiring. Android ochilgach, `Avto: Android + server backend` konfiguratsiyasini tanlab `F5` bosing. Ilova emulator ichiga o'rnatiladi va Flutter debugger ulanadi. Ishga tushirish vazifalari `.vscode/tasks.json` bilan repozitoriyda saqlanadi.
+Telefonni USB debugging bilan ulang yoki emulyatorni ishga tushiring:
 
-PowerShell orqali `app` papkasidan:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 emulator
-powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 devices
-powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 android -Device emulator-5554
+```sh
+flutter devices
+flutter run -d DEVICE_ID
+flutter build apk --debug
 ```
 
-`emulator-5554` o'rniga `devices` ko'rsatgan identifikatorni ishlating. USB debugging yoqilgan haqiqiy Android telefon ham qurilmalar ro'yxatida ko'rinadi.
+Sinov APK: `build/app/outputs/flutter-apk/app-debug.apk`.
+Asosiy manifestda internet ruxsati mavjud: HTTPS backend ulanishi release buildda
+ham ishlashi uchun kerak. API manzili `API_BASE_URL` orqali beriladi, masalan
+`flutter run --dart-define=API_BASE_URL=https://platform.buxoroavto.uz/api/v1`.
+Haqiqiy telefonda kompyuterning `localhost` yoki Android emulyatorining `10.0.2.2`
+manzilidan foydalanmang; tarqatiladigan build uchun telefon kira oladigan HTTPS
+manzil kerak.
 
-`Avto_API_36` AOSP emulatori 720×1560 ekran va 2.5 GB RAM bilan sozlangan. Birinchi yuklanish bir necha daqiqa olishi mumkin. Google Play xizmatlari kerak bo'ladigan funksiyalar uchun keyinchalik Google APIs tizim rasmi bilan ham sinov o'tkaziladi.
+Tarqatish uchun o'zingizga tegishli doimiy upload keystore yarating, so'ng
+`android/key.properties.example` faylidan `android/key.properties` nusxasini olib
+kalit yo'li va parollarni kiriting. Nisbiy `storeFile` yo'li `android/` papkasidan
+hisoblanadi. Kalit va parollar Git'ga qo'shilmaydi; ularni xavfsiz saqlang.
 
-## Tekshirish va APK
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 doctor
-powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 check
-powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 backend
-powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 apk
+```sh
+flutter build apk --release
+flutter build appbundle --release
 ```
 
-APK: `build/app/outputs/flutter-apk/app-debug.apk`. Bu ishlab chiqish uchun debug APK. Unit/widget testlar soxta HTTP transportidan foydalanadi. `backend` buyrug'i haqiqiy serverga faqat o'qish so'rovlarini yuboradi.
+APK: `build/app/outputs/flutter-apk/app-release.apk`.
+Google Play uchun AAB: `build/app/outputs/bundle/release/app-release.aab`.
+Oddiy APK build qo'llab-quvvatlanadigan arxitekturalarni bitta faylga birlashtiradi.
+Yangilanishlarda bir xil application ID (`uz.buxoroavto.avto_market`) va imzolash
+kalitini saqlang; `pubspec.yaml` dagi `+` dan keyingi build raqamini oshiring.
 
-## Backend tanlash
-
-Standart API: `https://platform.buxoroavto.uz/api/v1`.
-
-- `config/production.json` — serverdagi backend.
-- `config/local-android.json` — Android emulatori uchun `http://10.0.2.2:8001/api/v1`.
-
-Lokal Laravel serveri `8001` portda ishlayotganda:
+Release kaliti sozlanmagan bo'lsa, build tushunarli xabar bilan to'xtaydi.
+Faqat mahalliy release sinovi uchun PowerShell'da debug imzosiga aniq ruxsat berish mumkin:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\dev.ps1 android -Device emulator-5554 -ApiBaseUrl http://10.0.2.2:8001/api/v1
+$env:AVTO_ALLOW_DEBUG_SIGNING = 'true'
+try {
+    flutter build apk --release
+} finally {
+    Remove-Item Env:AVTO_ALLOW_DEBUG_SIGNING
+}
 ```
 
-Backend manzili ilova ichida veb sahifa ochish uchun ishlatilmaydi. API ma'lumotlarni JSON ko'rinishida beradi, interfeysni Flutter chizadi. Ilova bazaga bevosita ulanmaydi. SSH, baza parollari va boshqa maxfiy kalitlar ilovaga kiritilmaydi.
+Bunday APK/AAB do'konga chiqarish uchun emas. Haqiqiy release kaliti bilan
+imzolangan ilovaning ustiga debug kalitli APK yangilanish sifatida o'rnatilmaydi.
 
 ## iOS
 
-`ios/` loyihasi va `codemagic.yaml` tayyor. Kod Windows'da yoziladi; iOS build va simulator uchun macOS/Xcode muhiti kerak. Bu mahalliy Mac yoki bulutdagi macOS mashinasi bo'lishi mumkin.
+Mac'da loyiha papkasida:
 
-Codemagic akkaunti hali ulanmagan, shu sababli haqiqiy iOS build va simulator sinovi bajarilmadi. Tartib: [docs/ios-cloud.md](docs/ios-cloud.md).
+```sh
+flutter pub get
+flutter build ios --simulator
+flutter build ios --release --no-codesign
+open ios/Runner.xcworkspace
+```
 
-## Avval bajarilgan tekshiruvlar
+Loyiha Swift Package Manager orqali plaginlarni ulaydi; `shared_preferences`
+iOS paketida privacy manifest mavjud. Generatsiya qilingan `ios/Flutter/ephemeral`
+va `Generated.xcconfig` fayllarini Windows'dan ko'chirmang, Mac'da qayta yarating.
 
-2026-11-25 kuni Windows'da `flutter doctor`, `flutter analyze` va 4 ta unit/widget test muvaffaqiyatli o'tdi. Android debug APK yig'ilib, `Avto_API_36` emulatoriga o'rnatildi; haqiqiy backenddagi e'lonlar, rasmlar va kategoriya filtri tekshirildi. Serverga SSH ulanishi va API holati faqat o'qish amallari bilan tekshirildi. Bu natijalar o'sha paytdagi kodga tegishli; keyingi o'zgarishlardan so'ng `dev.ps1 check` va Android sinovini qayta bajaring.
+Xcode'da Runner → Signing & Capabilities orqali Apple Developer Team'ni tanlang.
+Bundle ID: `uz.buxoroavto.avtoMarket`; uni Apple hisobingizda ro'yxatdan o'tkazing.
+Simulator build va `--no-codesign` build iPhone'ga tarqatish uchun imzolangan IPA emas.
 
-## Tuzilma
+```sh
+flutter run -d IPHONE_DEVICE_ID
+flutter build ipa --release
+```
 
-- `lib/main.dart` — Flutter marketplace ekranlari.
-- `lib/marketplace_api.dart` — umumiy API mijozi va javob modellari.
-- `test/marketplace_test.dart` — API va ekran holatlari testlari.
-- `android/`, `ios/` — mobil platforma loyihalari.
-- `dev.ps1`, `scripts/` — Windows muhitini sozlash va ishga tushirish buyruqlari.
-- `.vscode/` — SDK, Android debug va kengaytma sozlamalari.
-- `codemagic.yaml` — Android tekshiruvlari va unsigned iOS simulator build.
+IPA `build/ios/ipa/` ichida yaratiladi. TestFlight/App Store tarqatish uchun Apple
+sertifikati va provisioning sozlamalari kerak. Windows muhitida iOS build va
+iPhone'ga o'rnatish tasdiqlanmaydi.
 
-Manbalar: [Flutter Android sozlash](https://docs.flutter.dev/platform-integration/android/setup), [Flutter iOS sozlash](https://docs.flutter.dev/platform-integration/ios/setup).
+## Qurilmada yakuniy sinov
+
+Android va iPhone'da birinchi ochilishda tilni tanlang, ilovani butunlay yopib
+qayta oching va til saqlanganini tekshiring. Filtrlarni ochib ortga qayting;
+iPhone'da ekran chetidan surib qaytishni ham sinang. Chatda klaviatura ochib xabar
+yozing; savatni o'zgartirib qayta oching. Kichik ekran, gorizontal holat va katta
+matn sozlamalarida tugmalar ko'rinishi kerak. Yakunda aynan tarqatiladigan imzoli
+buildni qurilmaga o'rnatib sinang.
+
+Manbalar: [Android release](https://docs.flutter.dev/deployment/android),
+[iOS release](https://docs.flutter.dev/deployment/ios),
+[qo'llab-quvvatlanadigan platformalar](https://docs.flutter.dev/reference/supported-platforms).
+
+## API va lokal kesh
+
+Ilovaning `main()` kirish nuqtasi `MainApp(showLiveListings: true)` orqali
+jonli katalog va qidiruvni yoqadi. `MainApp(showLiveListings: false)` mahalliy
+ko'rinishni tekshirish uchun saqlangan: kategoriyalar va hudud tanlash ishlaydi,
+lekin e'lon so'rovlari yuborilmaydi.
+
+Bosh sahifada dvigatel, kuzov, shinalar va elektrika kategoriyalari hamda hudud
+tanlash mavjud; tanlovlar umumiy filtrlar bilan saqlanadi. Ochilgan oxirgi
+20 ta e'lon qurilmada saqlanadi va «Недавно просмотренные» qatorida ko'rsatiladi.
+Katalog va qidiruv yurakchalari bitta saqlangan tanlanganlar ro'yxatini ishlatadi.
+
+Jonli ekranlar yoqilganda asosiy sahifa `/api/v1/listings` dan 12 tadan e'lon yuklaydi; kartani bosish
+`/api/v1/listings/{id}` tafsilotini ochadi. Qidiruv 300 ms kutadi, eski so'rov
+javobi yangi qidiruv natijasini almashtirmaydi. Pastga tortish kesh muddatidan
+qat'i nazar serverdan yangilaydi. `API_BASE_URL` standart qiymati
+`https://platform.buxoroavto.uz/api/v1`.
+
+| Ma'lumot | Yangi hisoblanadigan muddat | Internet ishlamasa maksimal yosh |
+| --- | --- | --- |
+| E'lonlar sahifasi | 1 daqiqa | 24 soat |
+| E'lon tafsiloti | 15 soniya | 1 soat |
+| Katalog API javobi | 24 soat | 7 kun |
+
+Kesh RAM va `SharedPreferencesAsync` orqali qurilmada saqlanadi: ko'pi bilan
+24 javob, jami 1 MiB UTF-8 JSON; bitta javob 256 KiB dan katta bo'lsa saqlanmaydi.
+Kalit API manzili, yo'l va tartiblangan parametrlarni o'z ichiga oladi. Bir xil
+parallel so'rov bitta HTTP chaqiruvga birlashtiriladi. Eskirgan javob avval
+ko'rsatiladi, keyin serverdan yangilanadi; ekranda uning eskiligi belgilanadi.
+404/403/422 kabi doimiy xatolar eskirgan ma'lumot bilan yashirilmaydi. 408/429,
+5xx va tarmoq xatolarida muddati o'tmagan oxirgi javobdan foydalaniladi.
+Kesh buzilishi yoki diskka yozish xatosi jonli yuklashga xalaqit bermaydi.
+
+Til, filtrlar va tanlangan bo'lim qurilmada saqlanadi. Filtr nomlari va tarjimalar
+ilovaning o'zida: har safar katalog so'rovi kerak emas. Savatning ketma-ket
+o'zgarishlari 200 ms davomida birlashtiriladi; fon holatiga o'tishda va
+controller yopilishida yozuv darhol boshlanadi. Preferences operatsion tizim
+tomonidan asinxron yoziladi; majburan o'chirishda eng so'nggi o'zgarishning
+saqlanishi kafolatlanmaydi. Lokal namuna chat/savat faqat
+`showLiveListings: false` dizayn rejimida ishlatiladi. Asosiy ilovada chat,
+savat, akkaunt va buyurtmalar haqiqiy API orqali ishlaydi.
+
+Backend hozir auksion, yengil/yuk transport turi va qismlarga avtomobil
+marka/model filtrini qo'llamaydi. Ular tanlansa tushuntirish ko'rsatiladi,
+filtrlar yashirincha tashlab yuborilmaydi. Narx filtrlari `currency=UZS` bilan
+yuboriladi. Hududlar backenddagi erkin matnli `region` maydoniga o'zbekcha
+nom bilan moslanadi; ma'lumot kiritishda bir xil hudud nomlarini ishlating.
+
+Rasmlar Flutter [ImageCache](https://api.flutter.dev/flutter/painting/ImageCache-class.html)
+orqali boshqariladi: lokal atlaslar umumiy keshdan olinadi va ekran yopilganda
+ularning faol havolalari bo'shatiladi. Server rasmlarida thumbnail va ekran
+zichligiga mos decode o'lchami ishlatiladi. Rasm baytlari alohida diskka
+keshlanmaydi; offline rejimda matnli e'lonlar saqlanadi, rasm joyida placeholder
+chiqishi mumkin. Shaxsiy tokenlar yoki chatlar umumiy API keshiga yozilmaydi.
+
+`test/marketplace_cache_test.dart`, `test/listings_section_test.dart`,
+`test/filter_store_test.dart` va savat testlari kesh muddati, offline tiklash,
+so'rovlarni birlashtirish, limitlar, qidiruv poygasi va lokal yozuvlarni tekshiradi.
+
+## Sotuvchi bilan chat va buyurtmalar
+
+E'lon tafsilotidagi «Написать продавцу» kirishni so'raydi va aynan shu e'lon
+sotuvchisi bilan suhbat ochadi. Sotuvchi ID'sini server e'londan oladi. Matn,
+e'lon kartochkasi, galereyadan JPEG/PNG/WebP foto (8 MiB gacha)
+yuboriladi. Foto yuborilishidan oldin ko'rib tasdiqlanadi. Chat va rasmlar faqat
+ikki ishtirokchiga ochiq; shaxsiy rasmlar public storage orqali tarqatilmaydi.
+Ochiq suhbat va chat ro'yxati ekran faol bo'lganda yangilanadi. Xato bilan
+yuborilmagan xabar qayta urinish uchun o'z UUID'sini saqlaydi.
+
+Zapchast savati e'lonning o'z narxi, qoldig'i va sotuvchisini ishlatadi.
+Buyurtma sotuvchi/filial/valyuta bo'yicha alohida tuziladi. Rasmiylashtirishdan
+oldin e'lonlar serverdan yangilanadi: narx yoki mavjudlik o'zgarsa, yangi
+ma'lumot ko'rsatiladi. Tasdiqlangan narx (`expected_unit_price`) va valyuta
+(`expected_currency`) serverda qoldiqni bloklash bilan birga tekshiriladi;
+mos kelmasa 409 qaytadi va qoldiq yechilmaydi. Faqat sotuvchi yoqqan yetkazish yoki olib ketish usuli
+tanlanadi. Server qoldiqni bloklab tekshiradi va buyurtmani bir marta yaratadi.
+Mashinalar savatga qo'shilmaydi; ular uchun sotuvchi bilan chat ochiladi.
+
+Tarmoq uzilganda buyurtmaning aynan o'sha UUID va so'rov tanasi qayta
+ishlatiladi. Kutilayotgan so'rov akkaunt va API manzili bo'yicha ajratilib,
+secure storage'da saqlanadi. Savatning ochiq mahsulot ma'lumotlari preferences'da;
+token, yetkazish manzili va telefon public katalog keshiga yozilmaydi. Chiqish
+shaxsiy chat/buyurtma ko'rinishini tozalaydi. «Мои заказы» orqali haqiqiy
+server holati va ruxsat berilgan bekor qilish amali mavjud.
+
+Laravel serverida chat API ishlashi uchun platform kodini yangilagandan keyin
+uning papkasida migratsiyani bajaring:
+
+```sh
+php artisan migrate --force
+```
+
+Yangi migratsiya: `2026_12_01_120000_create_marketplace_conversations.php`.
+Serverning private storage papkasi yozish uchun ochiq bo'lishi kerak. Upload
+uchun PHP `upload_max_filesize` kamida `8M`, `post_max_size` va proksi body limiti
+esa multipart qo'shimchalarini ham sig'dirishi kerak. Bu o'zgarish lokal kod va
+testlarga tatbiq etilgan; production serverga avtomatik deploy qilinmaydi.
+
+Android backup o'chirilgan; iOS uchun keychain entitlement hamda foto
+ruxsati matnlari qo'shilgan. Secure storage uchun web build HTTPS yoki localhost
+orqali ochiladi. Galereya/ruxsatlar va iOS signing yakuniy qurilmada ham
+tekshiriladi. Paket yo'riqnomalari:
+[flutter_secure_storage](https://pub.dev/packages/flutter_secure_storage),
+[image_picker](https://pub.dev/packages/image_picker).
+
+`commerce_api_test`, `commerce_navigation_test`, `live_chat_test`,
+`live_chat_widget_test` va live-order testlari login/session almashishi,
+sotuvchiga ulash, foto yuborish, takroriy so'rovlar va checkout holatlarini
+sun'iy server javoblari bilan tekshiradi; ular haqiqiy buyurtma yoki xabar yaratmaydi.
+
+## Profil, sevimlilar va sotuvchi sahifasi
+
+Qidiruv, katalog, e'lon tafsiloti va sotuvchi sahifasidagi yurakchalar bitta
+ro'yxatga ulangan. Profilning «Избранное» bo'limi shu haqiqiy e'lonlarni ko'rsatadi;
+o'chirish barcha ekranlarda darhol aks etadi. Sevimlilar qurilmada saqlanadi,
+mehmon uchun ham ishlaydi, akkauntlar yoki qurilmalar orasida server orqali
+sinxronlanmaydi. E'lonlar 20 tadan, bir paytda ko'pi bilan 4 so'rov bilan olinadi.
+O'chirilgan e'lon va tarmoq xatosi alohida ko'rsatiladi; saqlangan ID avtomatik
+o'chirilmaydi.
+
+E'lon tafsilotidagi sotuvchi kartochkasi do'kon yoki shaxsiy sotuvchi sahifasini
+ochadi. Do'kon `business_id`, shaxsiy sotuvchi esa `seller.id` bilan aniqlanadi:
+ularning e'lonlari va baholari aralashmaydi. Ochiq manzil/filiallar, e'lonlar soni,
+boshqa e'lonlar va serverdagi haqiqiy xaridor sharhlari ko'rsatiladi. Shaxsiy
+sotuvchining joylashuvi faqat ochiq e'londagi shahardan olinadi.
+
+Sharhni faqat shu do'kondan yakunlangan (`completed`) zapchast buyurtmasi bor
+xaridor qoldiradi; har buyurtmaga bitta sharh. Sotuvchi va do'kon xodimlari o'z
+do'koniga baho bera olmaydi. Baholar serverda hisoblanadi, sharhsiz do'konga
+sun'iy reyting qo'yilmaydi. Mashina va shaxsiy savdoda yakunlangan xaridni
+tasdiqlovchi tizim yo'qligi sababli ularga tasdiqlangan sharh yozilmaydi.
+
+Platform kodini chiqarishda `php artisan migrate --force` yangi
+`2026_12_02_120000_create_seller_reviews.php` migratsiyasini ham bajaradi.
+API va backend tekshiruvlari: `../platform/docs/seller-profiles-reviews.md`.
+Frontend testlari: `favorites_page_test`, `seller_profile_test` va
+`seller_favorites_navigation_test`. Lokal testlar haqiqiy sharh yubormaydi.
+
+## Profil: «Мой автомобиль»
+
+Profil kartochkasidan marka → model → yil → motor tanlanadi. Tanlov katalogdagi
+aniq variant ID va yil bilan shu qurilmada saqlanadi; qayta ochilganda tiklanadi.
+Saqlangan avtomobilni almashtirish yoki tasdiqlab o'chirish mumkin. Bu bosqichda
+akkauntlar/qurilmalar orasida sinxronlash yo'q; backend migratsiyasi kerak emas.
+Saqlangan variant API manzili bo'yicha ajratiladi: turli serverlardagi bir xil
+ID'lar aralashmaydi.
+
+Marka, model, avlod va motorlar mavjud `/api/v1/catalog/vehicles/*` API'laridan
+olinadi. Yillar avlodning amal qilish oralig'idan tanlanadi. Yuqoridagi tanlov
+o'zgarsa, unga bog'liq keyingi tanlovlar tozalanadi. Katalogda yo'q avtomobil yoki
+motor taxmin qilinmaydi, tarmoq xatosida qayta urinish ko'rsatiladi.
+
+Profil ichidagi mos detallar `/parts?vehicle_variant_id=ID&year=YEAR` orqali
+server tasdiqlagan fitment asosida olinadi. Faqat shu natijalarga
+«Подходит вашему автомобилю» belgisi beriladi; nomdagi marka/model bilan
+taqqoslash ishlatilmaydi. Mahsulotdan `/parts/{id}/offers` sotuvchi takliflari,
+undan mavjud e'lon sahifasi ochiladi. Moslik natijalari uchun eski keshga
+qaytilmaydi. Bosh sahifa va qidiruv filtrlariga avtomatik o'zgarish kiritilmaydi.
+
+2026-12-02 holatida jonli katalogda Chevrolet Onix 2022 va Tracker 2023
+demo variantlari bor. Demo nomlari saqlanadi; haqiqiy to'liq moslik qamrovi uchun
+katalogni tekshirilgan avtomobillar va detal fitmentlari bilan to'ldirish kerak.

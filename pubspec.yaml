@@ -1,6 +1,6 @@
 name: avto_market
-description: Avto marketplace Android va iOS ilovasi.
-publish_to: none
+description: "Avto ilovasi."
+publish_to: 'none'
 version: 0.1.0+1
 
 environment:
@@ -9,13 +9,28 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  http: ^1.6.0
+  flutter_localizations:
+    sdk: flutter
   material_ui: ^1.1.0
+  cupertino_ui: ^1.1.7
+  shared_preferences: ^2.5.6
+  http: ^1.6.0
+  http_parser: ^4.1.2
+  flutter_secure_storage: ^11.2.0
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  shared_preferences_platform_interface: ^2.4.2
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/chats/photos.png
+    - assets/images/cart/photos.png
+    - assets/images/profile/reference.png
+    - assets/images/home/shortcuts.png
+    - assets/images/home/cars-banner.png
+    - assets/images/home/parts-banner.png
