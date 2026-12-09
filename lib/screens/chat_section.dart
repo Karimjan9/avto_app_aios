@@ -5,8 +5,28 @@ import '../chat/chat_controller.dart';
 import '../chat/chat_data.dart';
 import '../l10n/app_strings.dart';
 import '../widgets/chat_photo.dart';
+import '../widgets/chat_unread_badge.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/line_icon.dart';
+import 'chat_actions.dart';
+
+enum _InboxFilter {
+  all(AppText.all),
+  unread(AppText.unread),
+  vehicles(AppText.catalogVehicles),
+  parts(AppText.catalogParts);
+
+  const _InboxFilter(this.label);
+
+  final AppText label;
+
+  IconData get icon => switch (this) {
+    all => Icons.format_list_bulleted_rounded,
+    unread => Icons.mark_email_unread_outlined,
+    vehicles => Icons.directions_car_outlined,
+    parts => Icons.build_outlined,
+  };
+}
 
 class ChatsSection extends StatefulWidget {
   const ChatsSection({super.key, required this.controller});
@@ -19,39 +39,62 @@ class ChatsSection extends StatefulWidget {
 
 class _ChatsSectionState extends State<ChatsSection> {
   final _search = TextEditingController();
-  final _searchFocus = FocusNode();
-  ChatFilter _filter = ChatFilter.all;
-  bool _onlyUnread = false;
+  _InboxFilter _filter = _InboxFilter.all;
 
   @override
   void dispose() {
     _search.dispose();
-    _searchFocus.dispose();
     super.dispose();
   }
 
-  void _open(ChatThread thread) {
+  Future<void> _open(ChatThread thread) async {
+    final controller = widget.controller;
+    await controller.load();
+    if (!mounted || !controller.threads.contains(thread)) return;
     FocusScope.of(context).unfocus();
-    widget.controller.markRead(thread);
+    controller.markRead(thread);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) =>
-            ChatConversationPage(thread: thread, controller: widget.controller),
+            ChatConversationPage(thread: thread, controller: controller),
       ),
     );
+  }
+
+  Future<void> _showChatActions(ChatThread thread) async {
+    final controller = widget.controller;
+    await controller.load();
+    if (!mounted || !controller.threads.contains(thread)) return;
+    FocusScope.of(context).unfocus();
+    final pinned = controller.isPinned(thread);
+    final action = await showChatActions(context, thread, controller);
+    if (!mounted) return;
+    switch (action) {
+      case ChatAction.pin:
+        await controller.setPinned(thread, !pinned);
+      case ChatAction.delete:
+        final confirmed = await confirmChatDeletion(context, thread);
+        if (mounted && confirmed) await controller.deleteThread(thread);
+      case ChatAction.details:
+        final open = await showChatDetails(context, thread, controller);
+        if (mounted && open) await _open(thread);
+      case null:
+        break;
+    }
   }
 
   List<ChatThread> _visibleThreads(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
     final language = context.appLanguage;
     return widget.controller.threads.where((thread) {
-      if (_onlyUnread && widget.controller.unreadFor(thread) == 0) return false;
-      if (_filter == ChatFilter.purchases && thread.side != ChatSide.purchase) {
-        return false;
-      }
-      if (_filter == ChatFilter.sales && thread.side != ChatSide.sale) {
-        return false;
-      }
+      final matchesFilter = switch (_filter) {
+        _InboxFilter.all => true,
+        _InboxFilter.unread => widget.controller.unreadFor(thread) > 0,
+        _InboxFilter.vehicles =>
+          thread.category == ChatListingCategory.vehicles,
+        _InboxFilter.parts => thread.category == ChatListingCategory.parts,
+      };
+      if (!matchesFilter) return false;
       if (query.isEmpty) return true;
       final searchable = [
         thread.title.inLanguage(language),
@@ -69,54 +112,41 @@ class _ChatsSectionState extends State<ChatsSection> {
     listenable: widget.controller,
     builder: (context, _) {
       final threads = _visibleThreads(context);
+      final searching = _search.text.trim().isNotEmpty;
+      final pinned = widget.controller.pinnedThreads
+          .where(threads.contains)
+          .toList();
+      final unread = _filter == _InboxFilter.unread
+          ? threads.fold(
+              0,
+              (total, thread) => total + widget.controller.unreadFor(thread),
+            )
+          : 0;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const SizedBox(height: 14),
           Padding(
-            padding: const EdgeInsets.only(left: 6, right: 2),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    context.tr(AppText.chats),
-                    style: const TextStyle(
-                      color: Color(0xFF080B0D),
-                      fontSize: 36,
-                      height: 1.15,
-                      letterSpacing: -1.2,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                GlassSurface(
-                  highlighted: true,
-                  child: IconButton(
-                    tooltip: context.tr(AppText.search),
-                    onPressed: _searchFocus.requestFocus,
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size.square(44),
-                      padding: const EdgeInsets.all(11),
-                    ),
-                    icon: const LineIcon(
-                      LineIconType.search,
-                      size: 24,
-                      color: Color(0xFF5F6269),
-                    ),
-                  ),
-                ),
-              ],
+            padding: const EdgeInsets.only(left: 6),
+            child: Text(
+              context.tr(AppText.chats),
+              style: const TextStyle(
+                color: Color(0xFF080B0D),
+                fontSize: 36,
+                height: 1.15,
+                letterSpacing: -1.2,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
           const SizedBox(height: 15),
           GlassSurface(
+            blurBackdrop: false,
             child: TextField(
               key: const ValueKey('chat-search'),
               controller: _search,
-              focusNode: _searchFocus,
               textInputAction: TextInputAction.search,
               onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _searchFocus.unfocus(),
               style: const TextStyle(fontSize: 14, color: Color(0xFF292D35)),
               decoration: InputDecoration(
                 hintText: context.tr(AppText.chatSearchHint),
@@ -144,48 +174,76 @@ class _ChatsSectionState extends State<ChatsSection> {
             ),
           ),
           const SizedBox(height: 10),
-          _filters(context),
-          const SizedBox(height: 12),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, bounds) => GlassSurface(
-                radius: 18,
-                child: threads.isEmpty
-                    ? _NoChats(searching: _search.text.trim().isNotEmpty)
-                    : ListView(
-                        key: const PageStorageKey('chat-inbox-scroll'),
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 2,
+            child: CustomScrollView(
+              key: const PageStorageKey('chat-inbox-scroll'),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (!searching) ...[
+                        _PinnedChats(
+                          threads: pinned,
+                          controller: widget.controller,
+                          onOpen: _open,
+                          onActions: _showChatActions,
                         ),
-                        children: [
-                          for (
-                            var index = 0;
-                            index < threads.length;
-                            index++
-                          ) ...[
-                            if (index != 0)
-                              const Divider(
-                                height: 1,
-                                thickness: 1,
-                                color: Colors.white,
-                              ),
-                            _ChatTile(
-                              key: ValueKey('chat-${threads[index].id}'),
-                              thread: threads[index],
-                              controller: widget.controller,
-                              minHeight: ((bounds.maxHeight - 8) / 5).clamp(
-                                87.0,
-                                116.0,
-                              ),
-                              onPressed: () => _open(threads[index]),
-                            ),
-                          ],
-                        ],
+                        const SizedBox(height: 6),
+                      ],
+                      _filterMenu(unread),
+                      const SizedBox(height: 8),
+                    ],
+                  ),
+                ),
+                if (threads.isEmpty)
+                  SliverToBoxAdapter(
+                    child: GlassSurface(
+                      radius: 18,
+                      blurBackdrop: false,
+                      child: SizedBox(
+                        height: 210,
+                        child: _NoChats(searching: searching),
                       ),
-              ),
+                    ),
+                  )
+                else
+                  DecoratedSliver(
+                    decoration: GlassSurface.decoration(radius: 18),
+                    sliver: SliverPadding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 2,
+                      ),
+                      sliver: SliverList.separated(
+                        itemCount: threads.length,
+                        findItemIndexCallback: (key) {
+                          final index = threads.indexWhere(
+                            (thread) => key == ValueKey('chat-${thread.id}'),
+                          );
+                          return index < 0 ? null : index;
+                        },
+                        separatorBuilder: (_, _) => const Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: Colors.white,
+                        ),
+                        itemBuilder: (context, index) {
+                          final thread = threads[index];
+                          return _ChatTile(
+                            key: ValueKey('chat-${thread.id}'),
+                            thread: thread,
+                            controller: widget.controller,
+                            onPressed: () => _open(thread),
+                            onLongPress: () => _showChatActions(thread),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                const SliverToBoxAdapter(child: SizedBox(height: 12)),
+              ],
             ),
           ),
           const SizedBox(height: 12),
@@ -194,69 +252,346 @@ class _ChatsSectionState extends State<ChatsSection> {
     },
   );
 
-  Widget _filters(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
-      children: [
-        for (final option in ChatFilter.values) ...[
-          if (option != ChatFilter.values.first) const SizedBox(width: 7),
-          _FilterPill(
-            key: ValueKey('chat-filter-${option.name}'),
-            label: context.tr(option.label),
-            selected: _filter == option,
-            onPressed: () => setState(() => _filter = option),
+  Widget _filterMenu(int unread) => LayoutBuilder(
+    builder: (context, bounds) {
+      final width = bounds.constrainWidth(304);
+      return SizedBox(
+        width: width,
+        child: PopupMenuButton<_InboxFilter>(
+          key: const ValueKey('chat-filter-menu'),
+          tooltip: context.tr(AppText.filters),
+          position: PopupMenuPosition.under,
+          offset: const Offset(0, 6),
+          constraints: BoxConstraints.tightFor(width: width),
+          color: const Color(0xFFF8F9FC),
+          surfaceTintColor: Colors.transparent,
+          shadowColor: const Color(0x4D51596E),
+          elevation: 8,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: Colors.white),
           ),
-        ],
-        const SizedBox(width: 12),
-        _FilterPill(
-          key: const ValueKey('chat-unread'),
-          label:
-              '${context.tr(AppText.unread)} · ${widget.controller.totalUnread}',
-          selected: _onlyUnread,
-          onPressed: () => setState(() => _onlyUnread = !_onlyUnread),
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          menuPadding: EdgeInsets.zero,
+          onSelected: (filter) => setState(() => _filter = filter),
+          itemBuilder: (context) => [
+            for (final filter in _InboxFilter.values)
+              PopupMenuItem(
+                value: filter,
+                height: 52,
+                padding: EdgeInsets.zero,
+                child: _InboxFilterRow(
+                  filter: filter,
+                  selected: filter == _filter,
+                ),
+              ),
+          ],
+          child: GlassSurface(
+            radius: 16,
+            blurBackdrop: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 24,
+                    color: Color(0xFF737985),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      _filter == _InboxFilter.unread
+                          ? '${context.tr(_filter.label)} · $unread'
+                          : context.tr(_filter.label),
+                      style: const TextStyle(
+                        color: Color(0xFF1C2029),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
-      ],
-    ),
+      );
+    },
   );
 }
 
-class _FilterPill extends StatelessWidget {
-  const _FilterPill({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onPressed,
-  });
+class _InboxFilterRow extends StatelessWidget {
+  const _InboxFilterRow({required this.filter, required this.selected});
 
-  final String label;
+  final _InboxFilter filter;
   final bool selected;
-  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) => Semantics(
     selected: selected,
-    child: GlassSurface(
-      highlighted: selected,
-      child: TextButton(
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          minimumSize: const Size(50, 38),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          foregroundColor: selected
-              ? const Color(0xFF0C1014)
-              : const Color(0xFF62646B),
-          shape: const StadiumBorder(),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    child: Container(
+      constraints: const BoxConstraints(minHeight: 52),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: selected ? const Color(0xFFE3E6EE) : null,
+        border: filter == _InboxFilter.values.last
+            ? null
+            : const Border(bottom: BorderSide(color: Color(0xFFE0E3EA))),
+      ),
+      child: Row(
+        children: [
+          Icon(filter.icon, size: 24, color: const Color(0xFF737985)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              context.tr(filter.label),
+              style: TextStyle(
+                color: const Color(0xFF1C2029),
+                fontSize: 16,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
           ),
-        ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 20,
+            child: selected
+                ? const Icon(
+                    Icons.check_rounded,
+                    size: 20,
+                    color: Color(0xFF1C2029),
+                  )
+                : null,
+          ),
+        ],
       ),
     ),
   );
+}
+
+class _PinnedChats extends StatelessWidget {
+  const _PinnedChats({
+    required this.threads,
+    required this.controller,
+    required this.onOpen,
+    required this.onActions,
+  });
+
+  final List<ChatThread> threads;
+  final ChatInboxController controller;
+  final ValueChanged<ChatThread> onOpen;
+  final ValueChanged<ChatThread> onActions;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+        child: Semantics(
+          header: true,
+          child: Row(
+            children: [
+              Transform.rotate(
+                angle: .55,
+                child: const Icon(
+                  Icons.push_pin_outlined,
+                  color: Color(0xFF4E5561),
+                  size: 21,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.tr(AppText.pinnedChats),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF4E5561),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      if (threads.isEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+          child: Text(
+            context.tr(AppText.pinChatHint),
+            style: const TextStyle(fontSize: 12, color: Color(0xFF626973)),
+          ),
+        )
+      else
+        LayoutBuilder(
+          builder: (context, bounds) {
+            const gap = 8.0;
+            final width = switch (threads.length) {
+              1 => bounds.maxWidth,
+              2 => (bounds.maxWidth - gap) / 2,
+              _ => (bounds.maxWidth - 2 * gap - 14) / 2,
+            };
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (index, thread) in threads.indexed) ...[
+                      if (index > 0) const SizedBox(width: gap),
+                      SizedBox(
+                        width: width,
+                        child: _PinnedChatCard(
+                          key: ValueKey('pinned-chat-${thread.id}'),
+                          thread: thread,
+                          controller: controller,
+                          onPressed: () => onOpen(thread),
+                          onLongPress: () => onActions(thread),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+    ],
+  );
+}
+
+class _PinnedChatCard extends StatelessWidget {
+  const _PinnedChatCard({
+    super.key,
+    required this.thread,
+    required this.controller,
+    required this.onPressed,
+    required this.onLongPress,
+  });
+
+  final ChatThread thread;
+  final ChatInboxController controller;
+  final VoidCallback onPressed;
+  final VoidCallback onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final language = context.appLanguage;
+    final unread = controller.unreadFor(thread);
+    return GlassSurface(
+      radius: 15,
+      highlighted: true,
+      blurBackdrop: false,
+      child: TextButton(
+        onPressed: onPressed,
+        onLongPress: onLongPress,
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.all(10),
+          minimumSize: const Size(0, 82),
+          alignment: Alignment.topLeft,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(15),
+          ),
+          foregroundColor: const Color(0xFF0D1115),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFE8EAF0),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    thread.category == ChatListingCategory.vehicles
+                        ? Icons.directions_car_outlined
+                        : Icons.settings_outlined,
+                    size: 21,
+                    color: const Color(0xFF343B45),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        thread.sellerName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          height: 1.13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        thread.title.inLanguage(language),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          height: 1.16,
+                          color: Color(0xFF626973),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 46),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        controller.timeFor(thread, language),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF777880),
+                          fontSize: 10,
+                        ),
+                      ),
+                      if (unread > 0) ...[
+                        const SizedBox(height: 4),
+                        ChatUnreadBadge(
+                          key: ValueKey('pinned-unread-${thread.id}'),
+                          count: unread,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 7),
+            Text(
+              controller.previewFor(thread, language),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                height: 1.25,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF686970),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _ChatTile extends StatelessWidget {
@@ -264,14 +599,14 @@ class _ChatTile extends StatelessWidget {
     super.key,
     required this.thread,
     required this.controller,
-    required this.minHeight,
     required this.onPressed,
+    required this.onLongPress,
   });
 
   final ChatThread thread;
   final ChatInboxController controller;
-  final double minHeight;
   final VoidCallback onPressed;
+  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -279,6 +614,7 @@ class _ChatTile extends StatelessWidget {
     final unread = controller.unreadFor(thread);
     return TextButton(
       onPressed: onPressed,
+      onLongPress: onLongPress,
       style: TextButton.styleFrom(
         padding: const EdgeInsets.symmetric(vertical: 8),
         foregroundColor: const Color(0xFF0D1115),
@@ -286,7 +622,7 @@ class _ChatTile extends StatelessWidget {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: minHeight - 16),
+        constraints: const BoxConstraints(minHeight: 71),
         child: LayoutBuilder(
           builder: (context, bounds) {
             final photoWidth = (bounds.maxWidth * .282).clamp(76.0, 136.0);
@@ -314,12 +650,22 @@ class _ChatTile extends StatelessWidget {
                               style: const TextStyle(
                                 fontSize: 15,
                                 height: 1.2,
+                                color: Color(0xFF626973),
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -.4,
                               ),
                             ),
                           ),
                           const SizedBox(width: 6),
+                          if (controller.isPinned(thread)) ...[
+                            Icon(
+                              Icons.push_pin_rounded,
+                              semanticLabel: context.tr(AppText.pinnedChats),
+                              size: 13,
+                              color: const Color(0xFF737985),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
                           Text(
                             controller.timeFor(thread, language),
                             style: const TextStyle(
@@ -365,35 +711,15 @@ class _ChatTile extends StatelessWidget {
                                 fontSize: 12,
                                 height: 1.3,
                                 color: Color(0xFF686970),
-                                fontWeight: FontWeight.w400,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
                           if (unread > 0) ...[
                             const SizedBox(width: 8),
-                            Container(
+                            ChatUnreadBadge(
                               key: ValueKey('unread-${thread.id}'),
-                              constraints: const BoxConstraints(
-                                minWidth: 20,
-                                minHeight: 20,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 2,
-                              ),
-                              alignment: Alignment.center,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF3F4146),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Text(
-                                '$unread',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                              count: unread,
                             ),
                           ],
                         ],
@@ -472,7 +798,6 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
     if (!widget.controller.send(widget.thread, _message.text)) return;
     HapticFeedback.lightImpact();
     _message.clear();
-    setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       _scroll.animateTo(
@@ -540,6 +865,7 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: GlassSurface(
                         radius: 20,
+                        blurBackdrop: false,
                         child: Padding(
                           padding: const EdgeInsets.all(10),
                           child: Row(
@@ -683,6 +1009,7 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                     child: GlassSurface(
                       highlighted: true,
                       radius: 28,
+                      blurBackdrop: false,
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(18, 4, 5, 4),
                         child: Row(
@@ -697,7 +1024,6 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                                 textCapitalization:
                                     TextCapitalization.sentences,
                                 textInputAction: TextInputAction.newline,
-                                onChanged: (_) => setState(() {}),
                                 decoration: InputDecoration(
                                   hintText: context.tr(AppText.chatMessageHint),
                                   hintStyle: const TextStyle(
@@ -712,26 +1038,29 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            IconButton.filled(
-                              key: const ValueKey('send-message'),
-                              tooltip: context.tr(AppText.sendMessage),
-                              onPressed: _message.text.trim().isEmpty
-                                  ? null
-                                  : _send,
-                              style: IconButton.styleFrom(
-                                backgroundColor: const Color(0xFF343C4D),
-                                foregroundColor: Colors.white,
-                                disabledBackgroundColor: const Color(
-                                  0xFFE3E6EE,
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _message,
+                              builder: (context, value, _) => IconButton.filled(
+                                key: const ValueKey('send-message'),
+                                tooltip: context.tr(AppText.sendMessage),
+                                onPressed: value.text.trim().isEmpty
+                                    ? null
+                                    : _send,
+                                style: IconButton.styleFrom(
+                                  backgroundColor: const Color(0xFF343C4D),
+                                  foregroundColor: Colors.white,
+                                  disabledBackgroundColor: const Color(
+                                    0xFFE3E6EE,
+                                  ),
+                                  disabledForegroundColor: const Color(
+                                    0xFFA4ACBA,
+                                  ),
+                                  minimumSize: const Size.square(44),
                                 ),
-                                disabledForegroundColor: const Color(
-                                  0xFFA4ACBA,
+                                icon: const Icon(
+                                  Icons.arrow_upward_rounded,
+                                  size: 22,
                                 ),
-                                minimumSize: const Size.square(44),
-                              ),
-                              icon: const Icon(
-                                Icons.arrow_upward_rounded,
-                                size: 22,
                               ),
                             ),
                           ],

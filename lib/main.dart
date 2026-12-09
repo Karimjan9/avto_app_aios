@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'chat/chat_controller.dart';
+import 'chat/chat_data.dart';
 import 'cart/cart_controller.dart';
 import 'commerce/commerce_api.dart';
 import 'commerce/commerce_text.dart';
@@ -26,6 +28,7 @@ import 'screens/cart_section.dart';
 import 'screens/language_selection.dart';
 import 'screens/marketplace_filter.dart';
 import 'screens/marketplace_search.dart';
+import 'screens/profile_details.dart';
 import 'screens/profile_section.dart';
 import 'screens/my_vehicle.dart';
 import 'screens/commerce_account.dart';
@@ -47,7 +50,15 @@ import 'widgets/marketplace_icon.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MainApp(showLiveListings: true));
+  runApp(
+    const MainApp(
+      showLiveListings: true,
+      previewChats: bool.fromEnvironment(
+        'CHAT_PREVIEW',
+        defaultValue: kDebugMode,
+      ),
+    ),
+  );
 }
 
 class MainApp extends StatefulWidget {
@@ -57,12 +68,14 @@ class MainApp extends StatefulWidget {
     this.marketplaceApi,
     this.commerceApi,
     this.showLiveListings = false,
+    this.previewChats = false,
   });
 
   final LanguageController? languageController;
   final MarketplaceApi? marketplaceApi;
   final CommerceApi? commerceApi;
   final bool showLiveListings;
+  final bool previewChats;
 
   @override
   State<MainApp> createState() => _MainAppState();
@@ -106,6 +119,7 @@ class _MainAppState extends State<MainApp> {
                 api: widget.marketplaceApi,
                 commerceApi: widget.commerceApi,
                 showLiveListings: widget.showLiveListings,
+                previewChats: widget.previewChats,
               ),
       ),
     ),
@@ -150,10 +164,12 @@ class HomePage extends StatefulWidget {
     this.api,
     this.commerceApi,
     this.showLiveListings = false,
+    this.previewChats = false,
   });
   final MarketplaceApi? api;
   final CommerceApi? commerceApi;
   final bool showLiveListings;
+  final bool previewChats;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -193,6 +209,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (widget.showLiveListings) {
       unawaited(_commerce.restoreSession());
       unawaited(_liveCart.load());
+    }
+    if (!widget.showLiveListings || widget.previewChats) {
+      unawaited(_chatInbox.load());
     }
     _marketSearch = MarketplaceSearchController(
       api: _api,
@@ -254,13 +273,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  void _openProductChat(CartLine line) {
+  Future<void> _openProductChat(CartLine line) async {
     final seller = CartController.sellers.firstWhere(
       (seller) => seller.id == line.product.sellerId,
     );
-    final thread = _chatInbox.listingThread(
+    final thread = await _chatInbox.listingThread(
       id: seller.isPrivate ? 'cart-${line.id}-${seller.id}' : line.id,
       title: line.product.title,
+      category: ChatListingCategory.parts,
       productImage: line.product.image,
       avatarImage: seller.isPrivate
           ? 'assets/images/chats/aziz.jpg'
@@ -268,6 +288,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       sellerName: seller.name,
       price: line.product.price,
     );
+    if (!mounted) return;
     _chatInbox.markRead(thread);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -277,10 +298,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  void _openCarChat(CartSavedCar car) {
-    final thread = _chatInbox.listingThread(
+  Future<void> _openCarChat(CartSavedCar car) async {
+    final thread = await _chatInbox.listingThread(
       id: car.id,
       title: car.title,
+      category: ChatListingCategory.vehicles,
       productImage: car.image,
       avatarImage: car.id == 'cobalt'
           ? 'assets/images/chats/aziz.jpg'
@@ -288,6 +310,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       sellerName: car.seller,
       price: car.price,
     );
+    if (!mounted) return;
     _chatInbox.markRead(thread);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -308,6 +331,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _searchExpanded = false;
       _search.clear();
     });
+  }
+
+  void _showListingDraft() {
+    if (_searching) _closeSearch();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CreateListingPage(controller: _profile),
+      ),
+    );
   }
 
   void _openSearch() {
@@ -685,6 +717,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             child: FloatingNavigation(
                               value: _destination,
                               onChanged: _navigate,
+                              onAddListing: _showListingDraft,
                             ),
                           ),
                           AnimatedContainer(
@@ -776,8 +809,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   );
 
   Widget _header() => GlassSurface(
-    child: SizedBox(
-      height: 58,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 58),
       child: Row(
         children: [
           _HeaderButton(
@@ -810,7 +843,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     ),
   );
 
-  Widget _chatsContent() => widget.showLiveListings
+  Widget _chatsContent() => widget.showLiveListings && !widget.previewChats
       ? LiveChatsSection(
           controller: _liveChat,
           ensureAuthenticated: _ensureAuthenticated,

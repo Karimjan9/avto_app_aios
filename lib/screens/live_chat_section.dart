@@ -6,6 +6,7 @@ import '../commerce/chat_controller.dart';
 import '../commerce/chat_models.dart';
 import '../commerce/chat_text.dart';
 import '../marketplace_api.dart';
+import '../widgets/chat_unread_badge.dart';
 import '../widgets/glass_surface.dart';
 import 'live_chat_conversation.dart';
 
@@ -259,23 +260,16 @@ class _ThreadTile extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 14,
                       color: Color(0xFF626973),
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ],
               ),
             ),
             if (thread.unreadCount > 0)
-              Container(
-                margin: const EdgeInsets.only(left: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                decoration: const BoxDecoration(
-                  color: Color(0xFF3B4149),
-                  borderRadius: BorderRadius.all(Radius.circular(30)),
-                ),
-                child: Text(
-                  '${thread.unreadCount}',
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
-                ),
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: ChatUnreadBadge(count: thread.unreadCount),
               ),
           ],
         ),

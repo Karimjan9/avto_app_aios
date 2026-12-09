@@ -4,6 +4,7 @@ import 'package:avto_market/commerce/commerce_api.dart';
 import 'package:avto_market/data/public_cache.dart';
 import 'package:avto_market/main.dart';
 import 'package:avto_market/marketplace_api.dart';
+import 'package:avto_market/screens/chat_section.dart';
 import 'package:avto_market/screens/commerce_account.dart';
 import 'package:avto_market/screens/live_cart.dart';
 import 'package:avto_market/screens/live_chat_conversation.dart';
@@ -50,6 +51,7 @@ void main() {
     required Map<String, dynamic> listing,
     required CommerceApi commerce,
     bool app = false,
+    bool previewChats = false,
     Future<bool> Function(Listing)? add,
     Future<void> Function(Listing)? contact,
   }) async {
@@ -79,6 +81,7 @@ void main() {
       await tester.pumpWidget(
         MainApp(
           showLiveListings: true,
+          previewChats: previewChats,
           marketplaceApi: api,
           commerceApi: commerce,
           languageController: settings,
@@ -103,6 +106,46 @@ void main() {
     }
     await tester.pumpAndSettle();
   }
+
+  testWidgets('preview inbox opens and sends locally with live listings', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final commerce = CommerceApi(
+      baseUrl: 'https://market.example/api/v1',
+      sessionStore: ChatTestSessionStore(),
+      client: MockClient((request) async {
+        requests.add(request);
+        return chatJson({'data': []});
+      }),
+    );
+    addTearDown(commerce.dispose);
+    await mount(
+      tester,
+      listing: product(),
+      commerce: commerce,
+      app: true,
+      previewChats: true,
+    );
+
+    await tester.tap(find.widgetWithText(TextButton, 'Chats'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('chat-cobalt')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatConversationPage), findsOneWidget);
+    expect(find.byType(CommerceLoginPage), findsNothing);
+
+    const message = 'Preview message';
+    await tester.enterText(
+      find.byKey(const ValueKey('message-input')),
+      message,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('send-message')));
+    await tester.pumpAndSettle();
+    expect(find.text(message), findsOneWidget);
+    expect(requests, isEmpty);
+  });
 
   testWidgets('car detail signs in and opens the listing seller conversation', (
     tester,
@@ -186,7 +229,7 @@ void main() {
       commerce: commerce,
       app: true,
     );
-    await tester.tap(find.text('Auto parts').first);
+    await tester.tap(find.text('Parts'));
     await tester.pumpAndSettle();
     final card = find.byKey(const ValueKey('listing-42'));
     await tester.scrollUntilVisible(

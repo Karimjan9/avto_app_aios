@@ -28,9 +28,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/images/chats/photos.png
-    - assets/images/cart/photos.png
+    - assets/images/chats/photos.webp
+    - assets/images/cart/photos.webp
     - assets/images/profile/reference.png
-    - assets/images/home/shortcuts.png
-    - assets/images/home/cars-banner.png
-    - assets/images/home/parts-banner.png
+    - assets/images/home/shortcuts.webp
+    - assets/images/home/cars-banner.webp
+    - assets/images/home/parts-banner.webp

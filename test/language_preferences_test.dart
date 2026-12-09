@@ -62,7 +62,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(LanguageSelectionPage), findsNothing);
     expect(find.text('Главная'), findsOneWidget);
-    expect(find.text('Машины'), findsOneWidget);
+    expect(find.text('Автотранспорт'), findsOneWidget);
   });
 
   testWidgets('profile changes the whole app language and persists it', (
@@ -90,7 +90,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(LanguageSelectionPage), findsNothing);
     expect(find.text('Home'), findsOneWidget);
-    expect(find.text('Cars'), findsOneWidget);
+    expect(find.text('Vehicles'), findsOneWidget);
   });
 
   testWidgets('unknown stored code requires an explicit valid choice', (
@@ -104,7 +104,7 @@ void main() {
     await tester.tap(find.text('O‘zbekcha'));
     await tester.pumpAndSettle();
     expect(find.text('Asosiy'), findsOneWidget);
-    expect(find.text('Mashinalar'), findsOneWidget);
+    expect(find.text('Avtotransport'), findsOneWidget);
     expect(await DeviceLanguageStore().readCode(), 'uz');
   });
 

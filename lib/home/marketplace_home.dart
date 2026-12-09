@@ -677,7 +677,7 @@ class _MarketplaceHomeSectionState extends State<MarketplaceHomeSection> {
             children: [
               Positioned.fill(
                 child: Image.asset(
-                  'assets/images/home/${_parts ? 'parts' : 'cars'}-banner.png',
+                  'assets/images/home/${_parts ? 'parts' : 'cars'}-banner.webp',
                   fit: BoxFit.cover,
                   cacheWidth: 1100,
                   excludeFromSemantics: true,

@@ -20,7 +20,7 @@ class HomeArtwork extends StatelessWidget {
             child: Transform.translate(
               offset: Offset(-(index % 5) * size, -(index ~/ 5) * size),
               child: Image.asset(
-                'assets/images/home/shortcuts.png',
+                'assets/images/home/shortcuts.webp',
                 width: size * 5,
                 height: size * 2,
                 fit: BoxFit.fill,

@@ -86,7 +86,7 @@ void main() {
     tester,
   ) async {
     final requests = await openApp(tester);
-    await tester.tap(find.text('Автозапчасти'));
+    await tester.tap(find.text('Запчасти'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('home-shortcut-body')));
     await tester.pumpAndSettle();

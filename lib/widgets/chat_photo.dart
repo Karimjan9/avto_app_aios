@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-/// The reference's photos share one asset; every label and control is native UI.
+/// Photos use compact atlases so the inbox and cart each decode one texture.
 class ChatPhoto extends StatefulWidget {
   const ChatPhoto({
     super.key,
@@ -24,19 +24,21 @@ class ChatPhoto extends StatefulWidget {
   static Rect _sourceRect(String source) {
     final name = source.split('/').last;
     return switch (name) {
-      'cobalt.jpg' => const Rect.fromLTWH(56, 404, 259, 160),
-      'headlight.jpg' => const Rect.fromLTWH(56, 596, 259, 159),
-      'kia_k5.jpg' => const Rect.fromLTWH(56, 788, 259, 150),
-      'wheels.jpg' => const Rect.fromLTWH(56, 968, 259, 153),
-      'brake_pads.jpg' => const Rect.fromLTWH(56, 1151, 259, 154),
-      'aziz.jpg' => const Rect.fromLTWH(250, 502, 64, 63),
-      'timur.jpg' => const Rect.fromLTWH(248, 872, 65, 64),
-      'malika.jpg' => const Rect.fromLTWH(246, 1056, 66, 66),
-      'autoparts.jpg' => const Rect.fromLTWH(245, 688, 69, 66),
-      'cart_brake_pads.jpg' => const Rect.fromLTWH(153, 517, 220, 175),
-      'oil_filter.jpg' => const Rect.fromLTWH(153, 727, 220, 172),
-      'cart_headlight.jpg' => const Rect.fromLTWH(153, 1042, 220, 171),
-      _ => const Rect.fromLTWH(56, 404, 259, 160),
+      'headlight.jpg' => const Rect.fromLTWH(262, 1, 259, 159),
+      'kia_k5.jpg' => const Rect.fromLTWH(523, 1, 259, 150),
+      'wheels.jpg' => const Rect.fromLTWH(1, 163, 259, 153),
+      'brake_pads.jpg' => const Rect.fromLTWH(262, 163, 259, 154),
+      'aziz.jpg' => const Rect.fromLTWH(523, 163, 64, 63),
+      'timur.jpg' => const Rect.fromLTWH(594, 163, 65, 64),
+      'malika.jpg' => const Rect.fromLTWH(523, 232, 66, 66),
+      'autoparts.jpg' => const Rect.fromLTWH(594, 232, 69, 66),
+      'cart_brake_pads.jpg' => const Rect.fromLTWH(1, 1, 220, 175),
+      'oil_filter.jpg' => const Rect.fromLTWH(223, 1, 220, 172),
+      'cart_headlight.jpg' => const Rect.fromLTWH(445, 1, 220, 171),
+      _ =>
+        source.contains('/cart/')
+            ? const Rect.fromLTWH(1, 1, 220, 175)
+            : const Rect.fromLTWH(1, 1, 259, 160),
     };
   }
 }
@@ -65,8 +67,8 @@ class _ChatPhotoState extends State<ChatPhoto> {
 
   void _resolve() {
     final asset = widget.source.contains('/cart/')
-        ? 'assets/images/cart/photos.png'
-        : 'assets/images/chats/photos.png';
+        ? 'assets/images/cart/photos.webp'
+        : 'assets/images/chats/photos.webp';
     final stream = AssetImage(asset)
         .resolve(createLocalImageConfiguration(context));
     if (_stream?.key == stream.key) return;

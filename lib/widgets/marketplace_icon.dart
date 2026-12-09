@@ -1,8 +1,10 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'line_icon.dart';
 
-/// The graphite marketplace icon family used only by the app's navigation.
+/// The graphite marketplace icon family.
 class MarketplaceIcon extends StatelessWidget {
   const MarketplaceIcon(
     this.type, {
@@ -10,33 +12,65 @@ class MarketplaceIcon extends StatelessWidget {
     this.size = 24,
     this.color = const Color(0xFF15191C),
     this.selected = false,
-  });
+  }) : _navigation = false;
+
+  const MarketplaceIcon.navigation(
+    this.type, {
+    super.key,
+    this.size = 24,
+    this.color = const Color(0xFF15191C),
+    this.selected = false,
+  }) : _navigation = true;
 
   final LineIconType type;
   final double size;
   final Color color;
   final bool selected;
+  final bool _navigation;
 
   @override
   Widget build(BuildContext context) {
     if (type == LineIconType.language || type == LineIconType.close) {
       return LineIcon(type, size: size, color: color);
     }
+    final icon = _glyph(color);
     return ExcludeSemantics(
-      child: CustomPaint(
-        size: Size.square(size),
-        painter: _MarketplaceIconPainter(type, color, selected),
-      ),
+      child: _navigation && selected
+          ? Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Transform.translate(
+                  offset: const Offset(0, 2.5),
+                  child: ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+                    child: _glyph(const Color(0xD9EAB308)),
+                  ),
+                ),
+                icon,
+              ],
+            )
+          : icon,
     );
   }
+
+  Widget _glyph(Color color) => CustomPaint(
+    size: Size.square(size),
+    painter: _MarketplaceIconPainter(type, color, selected, _navigation),
+  );
 }
 
 class _MarketplaceIconPainter extends CustomPainter {
-  const _MarketplaceIconPainter(this.type, this.color, this.selected);
+  const _MarketplaceIconPainter(
+    this.type,
+    this.color,
+    this.selected,
+    this.navigation,
+  );
 
   final LineIconType type;
   final Color color;
   final bool selected;
+  final bool navigation;
 
   Paint get _stroke => Paint()
     ..color = color
@@ -58,9 +92,17 @@ class _MarketplaceIconPainter extends CustomPainter {
       case LineIconType.search:
         _search(canvas);
       case LineIconType.home:
-        _storefront(canvas);
+        if (navigation) {
+          _home(canvas);
+        } else {
+          _storefront(canvas);
+        }
       case LineIconType.chat:
-        _chat(canvas);
+        if (navigation) {
+          _chatBubble(canvas);
+        } else {
+          _chat(canvas);
+        }
       case LineIconType.basket:
         _trolley(canvas);
       case LineIconType.profile:
@@ -92,6 +134,47 @@ class _MarketplaceIconPainter extends CustomPainter {
   void _search(Canvas canvas) {
     canvas.drawCircle(const Offset(13.8, 13.8), 9.2, _stroke);
     canvas.drawLine(const Offset(20.5, 20.5), const Offset(28, 28), _stroke);
+  }
+
+  void _home(Canvas canvas) {
+    final home = Path()
+      ..moveTo(5.7, 14.3)
+      ..lineTo(14.5, 6)
+      ..quadraticBezierTo(16, 4.6, 17.5, 6)
+      ..lineTo(26.3, 14.3)
+      ..quadraticBezierTo(27, 14.9, 27, 16)
+      ..lineTo(27, 27)
+      ..lineTo(19.5, 27)
+      ..lineTo(19.5, 21.5)
+      ..quadraticBezierTo(19.5, 18.9, 17, 18.9)
+      ..lineTo(15, 18.9)
+      ..quadraticBezierTo(12.5, 18.9, 12.5, 21.5)
+      ..lineTo(12.5, 27)
+      ..lineTo(5, 27)
+      ..lineTo(5, 16)
+      ..quadraticBezierTo(5, 14.9, 5.7, 14.3)
+      ..close();
+    canvas.drawPath(home, _stroke..strokeWidth = selected ? 2.65 : 2.35);
+  }
+
+  void _chatBubble(Canvas canvas) {
+    final bubble = Path()
+      ..moveTo(9, 5)
+      ..lineTo(23, 5)
+      ..quadraticBezierTo(28, 5, 28, 10)
+      ..lineTo(28, 19)
+      ..quadraticBezierTo(28, 22.8, 25.2, 23.8)
+      ..lineTo(27.8, 28)
+      ..lineTo(20.6, 24.5)
+      ..lineTo(9, 24.5)
+      ..quadraticBezierTo(4, 24.5, 4, 19.5)
+      ..lineTo(4, 10)
+      ..quadraticBezierTo(4, 5, 9, 5)
+      ..close();
+    canvas.drawPath(bubble, _stroke..strokeWidth = selected ? 2.65 : 2.35);
+    final dot = Paint()..color = color;
+    canvas.drawCircle(const Offset(12.8, 14.8), 1.65, dot);
+    canvas.drawCircle(const Offset(19.2, 14.8), 1.65, dot);
   }
 
   void _storefront(Canvas canvas) {
@@ -241,5 +324,6 @@ class _MarketplaceIconPainter extends CustomPainter {
   bool shouldRepaint(_MarketplaceIconPainter oldDelegate) =>
       oldDelegate.type != type ||
       oldDelegate.color != color ||
-      oldDelegate.selected != selected;
+      oldDelegate.selected != selected ||
+      oldDelegate.navigation != navigation;
 }

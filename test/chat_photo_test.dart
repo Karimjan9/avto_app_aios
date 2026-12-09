@@ -34,23 +34,25 @@ void main() {
       await tester.pumpWidget(photos('assets/images/chats/aziz.jpg'));
       await tester.runAsync(
         () => precacheImage(
-          AssetImage('assets/images/chats/photos.png', bundle: bundle),
+          AssetImage('assets/images/chats/photos.webp', bundle: bundle),
           tester.element(find.byType(ChatPhoto).first),
         ),
       );
       await tester.pump();
-      expect(bundle.loads['assets/images/chats/photos.png'], 1);
+      expect(bundle.loads['assets/images/chats/photos.webp'], 1);
       expect(imageCache.currentSize, 1);
+      expect(imageCache.currentSizeBytes, lessThan(1024 * 1024));
       await tester.pumpWidget(photos('assets/images/cart/oil_filter.jpg'));
       await tester.runAsync(
         () => precacheImage(
-          AssetImage('assets/images/cart/photos.png', bundle: bundle),
+          AssetImage('assets/images/cart/photos.webp', bundle: bundle),
           tester.element(find.byType(ChatPhoto).first),
         ),
       );
       await tester.pump();
-      expect(bundle.loads['assets/images/cart/photos.png'], 1);
+      expect(bundle.loads['assets/images/cart/photos.webp'], 1);
       expect(imageCache.currentSize, 2);
+      expect(imageCache.currentSizeBytes, lessThan(1536 * 1024));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
       expect(imageCache.liveImageCount, 0);

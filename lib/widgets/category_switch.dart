@@ -34,9 +34,15 @@ class CategorySwitch extends StatefulWidget {
 
 class _CategorySwitchState extends State<CategorySwitch>
     with TickerProviderStateMixin {
+  static const _leftCategory = MarketCategory.cars;
+  static const _rightCategory = MarketCategory.parts;
+
+  static double _positionFor(MarketCategory category) =>
+      category == _leftCategory ? 0 : 1;
+
   late final _position = AnimationController.unbounded(
     vsync: this,
-    value: widget.value.index.toDouble(),
+    value: _positionFor(widget.value),
   );
   late final _press = AnimationController(
     vsync: this,
@@ -44,19 +50,19 @@ class _CategorySwitchState extends State<CategorySwitch>
     reverseDuration: const Duration(milliseconds: 230),
   );
   late final _motion = Listenable.merge([_position, _press]);
-  late double _target = widget.value.index.toDouble();
+  late double _target = _positionFor(widget.value);
   double _dragOrigin = 0;
   double _dragPosition = 0;
   bool _dragging = false;
   bool _reduceMotion = false;
-  int? _focusedIndex;
+  MarketCategory? _focusedCategory;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (_reduceMotion) {
-      _position.value = widget.value.index.toDouble();
+      _position.value = _positionFor(widget.value);
       _press.value = 0;
     }
   }
@@ -64,10 +70,9 @@ class _CategorySwitchState extends State<CategorySwitch>
   @override
   void didUpdateWidget(CategorySwitch oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value &&
-        !_dragging &&
-        _target != widget.value.index.toDouble()) {
-      _settle(widget.value.index.toDouble());
+    final target = _positionFor(widget.value);
+    if (oldWidget.value != widget.value && !_dragging && _target != target) {
+      _settle(target);
     }
   }
 
@@ -103,13 +108,13 @@ class _CategorySwitchState extends State<CategorySwitch>
       HapticFeedback.selectionClick();
       widget.onChanged(value);
     }
-    _settle(value.index.toDouble(), velocity);
+    _settle(_positionFor(value), velocity);
   }
 
   void _cancelDrag() {
     _dragging = false;
     _setPressed(false);
-    _settle(widget.value.index.toDouble());
+    _settle(_positionFor(widget.value));
   }
 
   @override
@@ -121,33 +126,39 @@ class _CategorySwitchState extends State<CategorySwitch>
 
   @override
   Widget build(BuildContext context) {
-    final height = math.max(
-      widget.compact ? 48.0 : 58.0,
-      MediaQuery.textScalerOf(context).scale(widget.compact ? 12 : 14) * 2 +
-          (widget.compact ? 16 : 20),
-    );
-
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 400),
-      child: SizedBox(
-        height: height,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final contentWidth = constraints.maxWidth - 8;
-            final leadingWidth = contentWidth * (widget.compact ? .57 : .5);
-            final trailingWidth = contentWidth - leadingWidth;
-            final fontSize = widget.compact
-                ? (constraints.maxWidth / 22).clamp(10.5, 12.0)
-                : 14.0;
-            return Directionality(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          const inset = 4.0;
+          const gap = 4.0;
+          const thumbVerticalInset = 1.5;
+          final leadingFlex = widget.compact ? 56 : 50;
+          final contentWidth = constraints.maxWidth - 2 * inset - gap;
+          final leadingWidth = contentWidth * leadingFlex / 100;
+          final trailingWidth = contentWidth - leadingWidth;
+          final thumbTravel = leadingWidth + gap;
+          final centerDistance = contentWidth / 2 + gap;
+          final fontSize = widget.compact
+              ? (constraints.maxWidth * .06).clamp(10.5, 14.0)
+              : 15.0;
+          final height = constraints.constrainHeight(
+            math.max(
+              widget.compact ? 48.0 : 58.0,
+              MediaQuery.textScalerOf(context).scale(fontSize) * 2 + 16,
+            ),
+          );
+          return SizedBox(
+            height: height,
+            child: Directionality(
               textDirection: TextDirection.ltr,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTapDown: (_) => _setPressed(true),
                 onTapUp: (details) => _select(
-                  details.localPosition.dx < 4 + leadingWidth
-                      ? MarketCategory.parts
-                      : MarketCategory.cars,
+                  details.localPosition.dx < inset + leadingWidth + gap / 2
+                      ? _leftCategory
+                      : _rightCategory,
                 ),
                 onTapCancel: () {
                   if (!_dragging) _setPressed(false);
@@ -163,15 +174,15 @@ class _CategorySwitchState extends State<CategorySwitch>
                   _position.value =
                       (_dragPosition +
                               (details.localPosition.dx - _dragOrigin) /
-                                  leadingWidth)
+                                  centerDistance)
                           .clamp(0.0, 1.0);
                 },
                 onHorizontalDragEnd: (details) {
                   final velocity =
-                      details.velocity.pixelsPerSecond.dx / leadingWidth;
+                      details.velocity.pixelsPerSecond.dx / centerDistance;
                   final projected = _position.value + velocity * .07;
                   _select(
-                    projected < .5 ? MarketCategory.parts : MarketCategory.cars,
+                    projected < .5 ? _leftCategory : _rightCategory,
                     velocity,
                   );
                 },
@@ -188,33 +199,25 @@ class _CategorySwitchState extends State<CategorySwitch>
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(height / 2),
                         gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFFE5E7EA), Color(0xFFF0F1F3)],
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFFE5E7EB), Color(0xFFEBEDF1)],
                         ),
-                        border: Border.all(color: const Color(0xFFF1F2F4)),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x09000000),
-                            blurRadius: 22,
-                            offset: Offset(0, 9),
-                          ),
-                        ],
                       ),
                       child: Stack(
                         children: [
                           Positioned(
                             left:
-                                4 +
+                                inset +
                                 _position.value.clamp(-.012, 1.012) *
-                                    leadingWidth,
-                            top: 4,
+                                    thumbTravel,
+                            top: thumbVerticalInset,
                             width: ui.lerpDouble(
                               leadingWidth,
                               trailingWidth,
                               progress,
                             ),
-                            height: height - 8,
+                            height: height - 2 * thumbVerticalInset,
                             child: Transform.scale(
                               scaleX: 1 + stretch + press * .018,
                               scaleY: 1 + press * .065 - stretch * .3,
@@ -222,23 +225,29 @@ class _CategorySwitchState extends State<CategorySwitch>
                             ),
                           ),
                           Positioned.fill(
+                            left: inset,
+                            right: inset,
+                            top: inset,
+                            bottom: inset,
                             child: Row(
                               children: [
-                                for (final category in MarketCategory.values)
-                                  Expanded(
-                                    flex: widget.compact
-                                        ? (category == MarketCategory.parts
-                                              ? 57
-                                              : 43)
-                                        : 1,
-                                    child: _segment(
-                                      category,
-                                      category == MarketCategory.parts
-                                          ? 1 - progress
-                                          : progress,
-                                      fontSize,
-                                    ),
+                                Expanded(
+                                  flex: leadingFlex,
+                                  child: _segment(
+                                    _leftCategory,
+                                    1 - progress,
+                                    fontSize,
                                   ),
+                                ),
+                                const SizedBox(width: gap),
+                                Expanded(
+                                  flex: 100 - leadingFlex,
+                                  child: _segment(
+                                    _rightCategory,
+                                    progress,
+                                    fontSize,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
@@ -248,26 +257,26 @@ class _CategorySwitchState extends State<CategorySwitch>
                   },
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }
 
   Widget _segment(MarketCategory category, double weight, double fontSize) {
+    final label = context.tr(
+      category == _leftCategory
+          ? AppText.catalogVehicles
+          : AppText.catalogParts,
+    );
     final color = Color.lerp(
-      const Color(0xFF77797D),
-      const Color(0xFF18191B),
-      weight,
-    )!;
-    final iconColor = Color.lerp(
-      const Color(0xFF373C3F),
+      const Color(0xFF4E5561),
       const Color(0xFF18191B),
       weight,
     )!;
     return Semantics(
-      label: context.tr(category.text),
+      label: label,
       button: true,
       selected: widget.value == category,
       inMutuallyExclusiveGroup: true,
@@ -279,61 +288,46 @@ class _CategorySwitchState extends State<CategorySwitch>
           const SingleActivator(LogicalKeyboardKey.space): () =>
               _select(category),
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-              _select(MarketCategory.parts),
+              _select(_leftCategory),
           const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-              _select(MarketCategory.cars),
+              _select(_rightCategory),
         },
         child: Focus(
           onFocusChange: (focused) => setState(
-            () => _focusedIndex = focused
-                ? category.index
-                : _focusedIndex == category.index
+            () => _focusedCategory = focused
+                ? category
+                : _focusedCategory == category
                 ? null
-                : _focusedIndex,
+                : _focusedCategory,
           ),
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
             child: Container(
-              height: double.infinity,
-              margin: const EdgeInsets.all(4),
-              padding: EdgeInsets.symmetric(
-                horizontal: widget.compact ? 3 : 10,
-              ),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 5),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(100),
-                border: _focusedIndex == category.index
+                border: _focusedCategory == category
                     ? Border.all(color: const Color(0xFF7D899B), width: 1.5)
                     : null,
               ),
               child: ExcludeSemantics(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    CustomPaint(
-                      size: Size.square(widget.compact ? 18 : 23),
-                      painter: _CategoryIcon(category, iconColor, weight),
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: fontSize,
+                    height: 1.1,
+                    letterSpacing: -.3,
+                    color: color,
+                    fontWeight: FontWeight.lerp(
+                      FontWeight.w500,
+                      FontWeight.w700,
+                      weight,
                     ),
-                    SizedBox(width: widget.compact ? 4 : 8),
-                    Flexible(
-                      child: Text(
-                        context.tr(category.text),
-                        maxLines: 2,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: fontSize,
-                          height: 1.1,
-                          letterSpacing: -.3,
-                          color: color,
-                          fontWeight: FontWeight.lerp(
-                            FontWeight.w500,
-                            FontWeight.w700,
-                            weight,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -351,172 +345,46 @@ class _GlassThumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(100);
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(100),
+        borderRadius: radius,
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF404651).withValues(alpha: .08),
-            offset: Offset(0, 3 + pressed),
-            blurRadius: 10 + pressed * 4,
+            color: const Color(0x29505B6C),
+            offset: Offset(0, 2.5 + pressed),
+            blurRadius: 6,
+            spreadRadius: -1,
+          ),
+          const BoxShadow(
+            color: Color(0x16505B6C),
+            offset: Offset(0, 5),
+            blurRadius: 13,
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(100),
+        borderRadius: radius,
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(100),
+              borderRadius: radius,
               gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
                 colors: [
-                  Colors.white.withValues(alpha: .7 + pressed * .1),
-                  Colors.white.withValues(alpha: .22),
-                  Colors.white.withValues(alpha: .5),
+                  const Color(0xCCF4F5F8),
+                  const Color(0xAAE4E7ED),
+                  const Color(0xFFF9FAFC).withValues(alpha: .86 + pressed * .1),
                 ],
-                stops: const [0, .6, 1],
+                stops: const [0, .48, 1],
               ),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: .93),
-                width: 1.2,
-              ),
+              border: Border.all(color: const Color(0xEFFFFFFF), width: 1.15),
             ),
           ),
         ),
       ),
     );
   }
-}
-
-class _CategoryIcon extends CustomPainter {
-  const _CategoryIcon(this.category, this.color, this.emphasis);
-
-  final MarketCategory category;
-  final Color color;
-  final double emphasis;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.scale(size.width / 32, size.height / 32);
-    final pen = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.1
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round;
-
-    if (category == MarketCategory.parts) {
-      final outline = Path();
-      const corners = [
-        (-.30, 11.3),
-        (-.18, 11.3),
-        (-.14, 14.4),
-        (.14, 14.4),
-        (.18, 11.3),
-        (.30, 11.3),
-      ];
-      for (var tooth = 0; tooth < 8; tooth++) {
-        for (var corner = 0; corner < corners.length; corner++) {
-          final angle = tooth * math.pi / 4 + corners[corner].$1;
-          final radius = corners[corner].$2;
-          final point = Offset(
-            16 + math.cos(angle) * radius,
-            16 + math.sin(angle) * radius,
-          );
-          if (tooth == 0 && corner == 0) {
-            outline.moveTo(point.dx, point.dy);
-          } else {
-            outline.lineTo(point.dx, point.dy);
-          }
-        }
-      }
-      outline.close();
-      final planes = Path.from(outline)
-        ..fillType = PathFillType.evenOdd
-        ..addOval(Rect.fromCircle(center: const Offset(16, 16), radius: 5.1));
-      canvas.drawPath(
-        planes,
-        Paint()..color = color.withValues(alpha: .11 + emphasis * .08),
-      );
-      canvas.drawPath(outline, pen);
-      canvas.drawCircle(const Offset(16, 16), 5.1, pen);
-      canvas.restore();
-      return;
-    }
-
-    final roof = Path()
-      ..moveTo(6, 13)
-      ..lineTo(9.1, 6.4)
-      ..quadraticBezierTo(9.7, 4.6, 12, 4.6)
-      ..lineTo(21, 4.6)
-      ..quadraticBezierTo(23, 4.6, 23.8, 6.4)
-      ..lineTo(27, 13)
-      ..close();
-    final body = Path()
-      ..moveTo(6, 13)
-      ..lineTo(3.8, 17.2)
-      ..lineTo(3.8, 27)
-      ..lineTo(8, 27)
-      ..lineTo(8, 23.5)
-      ..lineTo(24, 23.5)
-      ..lineTo(24, 27)
-      ..lineTo(28.2, 27)
-      ..lineTo(28.2, 17.2)
-      ..lineTo(26, 13)
-      ..close();
-    canvas.drawPath(
-      roof,
-      Paint()..color = color.withValues(alpha: .68 + emphasis * .32),
-    );
-    canvas.drawPath(roof, pen);
-    canvas.drawPath(
-      body,
-      Paint()..color = color.withValues(alpha: .14 + emphasis * .06),
-    );
-    canvas.drawPath(body, pen);
-    final details = Path()
-      ..moveTo(2.8, 12.2)
-      ..lineTo(6, 13)
-      ..moveTo(26, 13)
-      ..lineTo(29.2, 12.2)
-      ..moveTo(7.4, 17.8)
-      ..lineTo(11.5, 18.7)
-      ..lineTo(11.2, 20)
-      ..lineTo(7.7, 19.5)
-      ..close()
-      ..moveTo(24.6, 17.8)
-      ..lineTo(20.5, 18.7)
-      ..lineTo(20.8, 20)
-      ..lineTo(24.3, 19.5)
-      ..close();
-    canvas.drawPath(details, pen..strokeWidth = 1.7);
-    final solid = Paint()..color = color;
-    for (final left in [3.8, 24.0]) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(left, 23.5, 4.2, 3.5),
-          const Radius.circular(.7),
-        ),
-        solid,
-      );
-    }
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(12.2, 22.1, 7.6, 1.8),
-        const Radius.circular(.6),
-      ),
-      solid,
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_CategoryIcon oldDelegate) =>
-      oldDelegate.color != color ||
-      oldDelegate.category != category ||
-      oldDelegate.emphasis != emphasis;
 }
