@@ -1,22 +1,97 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../chat/chat_attachment.dart';
 import '../marketplace_api.dart';
+import '../seller/seller_api.dart';
+import '../seller/seller_phone.dart';
 import 'chat_models.dart';
 import 'commerce_api.dart';
 
 class LiveChatController extends ChangeNotifier {
-  LiveChatController({required this.api}) : _revision = api.sessionRevision {
+  LiveChatController({required this.api, this.sellers})
+    : _revision = api.sessionRevision {
     api.addListener(_sessionChanged);
+    _exclusionEdits = _restoreExclusions();
   }
 
   final CommerceApi api;
+  final SellerApi? sellers;
   final _threads = <LiveChatThread>[];
   final _conversations = <int, LiveConversationState>{};
+  final _excludedIds = <int>{};
+  late Future<void> _exclusionEdits;
   final _random = Random.secure();
   int _revision, _inboxRequest = 0, _page = 0;
   bool _disposed = false;
+  final _watchers = <VoidCallback>{};
+  Completer<void>? _abort;
+  Timer? _retry, _burst;
+  int _failures = 0;
+  bool connected = false;
+  bool _inboxQueued = false;
+
+  void watch(VoidCallback refresh) {
+    if (_disposed) return;
+    _watchers.add(refresh);
+    if (_abort == null && _retry == null) unawaited(_connect());
+  }
+
+  void unwatch(VoidCallback refresh) {
+    _watchers.remove(refresh);
+    if (_watchers.isEmpty) _disconnect();
+  }
+
+  void _disconnect() {
+    _retry?.cancel();
+    _retry = null;
+    _burst?.cancel();
+    _burst = null;
+    _abort?.complete();
+    _abort = null;
+    connected = false;
+    _failures = 0;
+  }
+
+  Future<void> _connect() async {
+    if (_disposed || !isAuthenticated || _watchers.isEmpty || _abort != null) {
+      return;
+    }
+    final abort = _abort = Completer<void>();
+    try {
+      await for (final _ in api.chatChanges(abort.future)) {
+        if (_abort != abort) return;
+        connected = true;
+        _failures = 0;
+        _burst ??= Timer(const Duration(milliseconds: 70), () {
+          _burst = null;
+          for (final refresh in _watchers.toList()) {
+            refresh();
+          }
+        });
+      }
+    } catch (_) {
+      // The regular cursor refresh continues during server or network outages.
+    } finally {
+      if (_abort == abort) {
+        abort.complete();
+        _abort = null;
+        connected = false;
+        final delay = min(30, 1 << min(5, _failures++));
+        _retry = Timer(
+          Duration(milliseconds: 1000 * delay + _random.nextInt(600)),
+          () {
+            _retry = null;
+            unawaited(_connect());
+          },
+        );
+      }
+    }
+  }
+
   bool inboxLoading = false, inboxLoadingMore = false, inboxHasMore = false;
   Object? inboxError;
 
@@ -29,6 +104,62 @@ class LiveChatController extends ChangeNotifier {
   LiveChatThread currentThread(LiveChatThread thread) =>
       _threads.where((item) => item.id == thread.id).firstOrNull ?? thread;
 
+  Future<String?> sellerPhone(LiveChatThread thread) async {
+    final listing = thread.listing;
+    final peer = thread.otherUserId;
+    if (!isAuthenticated ||
+        listing == null ||
+        peer <= 0 ||
+        peer == userId ||
+        (listing.sellerId != null && listing.sellerId != peer)) {
+      return null;
+    }
+    if (listing.sellerId == peer) {
+      final phone = sellerPhoneNumber(listing.contactPhone);
+      if (phone != null) return phone;
+    }
+    final revision = _revision;
+    final phone = await sellers?.chatPhone(listing, peer);
+    return _valid(revision) ? phone : null;
+  }
+
+  bool isExcluded(int threadId) => _excludedIds.contains(threadId);
+
+  String get _exclusionsKey => 'avto.chat.excluded.v1.${api.baseUri}|$userId';
+
+  Future<void> _restoreExclusions() async {
+    if (!isAuthenticated) return;
+    final revision = _revision;
+    try {
+      final ids = await SharedPreferencesAsync().getStringList(_exclusionsKey);
+      if (!_valid(revision) || ids == null) return;
+      _excludedIds.addAll(ids.map(int.tryParse).nonNulls);
+      _emit();
+    } catch (_) {
+      // Chat history remains accessible without local preferences.
+    }
+  }
+
+  Future<void> setExcluded(int threadId, bool excluded) {
+    final revision = _revision;
+    return _exclusionEdits = _exclusionEdits.then((_) async {
+      if (!_valid(revision) || isExcluded(threadId) == excluded) return;
+      if (excluded) {
+        _excludedIds.add(threadId);
+      } else {
+        _excludedIds.remove(threadId);
+      }
+      final key = _exclusionsKey;
+      final ids = [for (final id in _excludedIds) '$id'];
+      _emit();
+      try {
+        await SharedPreferencesAsync().setStringList(key, ids);
+      } catch (_) {
+        // Keep the selection for the current session.
+      }
+    });
+  }
+
   void _emit() {
     if (!_disposed) notifyListeners();
   }
@@ -39,6 +170,11 @@ class LiveChatController extends ChangeNotifier {
   void _sessionChanged() {
     if (_revision == api.sessionRevision) return;
     _revision = api.sessionRevision;
+    _excludedIds.clear();
+    _exclusionEdits = _exclusionEdits.then((_) => _restoreExclusions());
+    _disconnect();
+    _inboxQueued = false;
+    unawaited(_connect());
     _inboxRequest++;
     _threads.clear();
     _conversations.clear();
@@ -51,7 +187,10 @@ class LiveChatController extends ChangeNotifier {
   Future<void> loadInbox({bool more = false}) async {
     if (!isAuthenticated || _disposed) return;
     if (more && (!inboxHasMore || inboxLoading || inboxLoadingMore)) return;
-    if (!more && inboxLoading) return;
+    if (!more && (inboxLoading || inboxLoadingMore)) {
+      _inboxQueued = true;
+      return;
+    }
     final revision = api.sessionRevision;
     final request = ++_inboxRequest;
     final page = more ? _page + 1 : 1;
@@ -94,6 +233,10 @@ class LiveChatController extends ChangeNotifier {
       if (_valid(revision) && request == _inboxRequest) {
         inboxLoading = inboxLoadingMore = false;
         _emit();
+        if (_inboxQueued) {
+          _inboxQueued = false;
+          unawaited(loadInbox());
+        }
       }
     }
   }
@@ -118,7 +261,10 @@ class LiveChatController extends ChangeNotifier {
   Future<void> loadMessages(int id, {bool earlier = false}) async {
     if (!isAuthenticated || _disposed) return;
     final state = conversation(id);
-    if (state.loading || state.refreshing || state.loadingEarlier) return;
+    if (state.loading || state.refreshing || state.loadingEarlier) {
+      if (!earlier) state.refreshQueued = true;
+      return;
+    }
     if (earlier && (!state.hasEarlier || state.messages.isEmpty)) return;
     final revision = api.sessionRevision;
     final refreshing = state.loaded && !earlier;
@@ -141,6 +287,7 @@ class LiveChatController extends ChangeNotifier {
             'limit': '40',
             if (earlier) 'before_id': '${state.messages.first.id}',
             if (after != null) 'after_id': '$after',
+            if (after != null) 'compact': '1',
           },
         );
         if (!_valid(revision)) return;
@@ -151,6 +298,21 @@ class LiveChatController extends ChangeNotifier {
           );
           final index = _threads.indexWhere((item) => item.id == id);
           if (index >= 0) _threads[index] = thread;
+          state.readThrough = max(state.readThrough, thread.lastReadMessageId);
+          state.peerReadThrough = max(
+            state.peerReadThrough,
+            thread.otherLastReadMessageId,
+          );
+        } else if (json['receipts'] case final Map receipts) {
+          final mine = (receipts['last_read_message_id'] as num?)?.toInt() ?? 0;
+          final peer =
+              (receipts['other_last_read_message_id'] as num?)?.toInt() ?? 0;
+          state.readThrough = max(state.readThrough, mine);
+          state.peerReadThrough = max(state.peerReadThrough, peer);
+          final index = _threads.indexWhere((item) => item.id == id);
+          if (index >= 0) {
+            _threads[index] = _threads[index].withReceipts(mine, peer);
+          }
         }
         final items = (json['data'] as List)
             .map(
@@ -180,15 +342,20 @@ class LiveChatController extends ChangeNotifier {
       if (_valid(revision)) {
         state.loading = state.refreshing = state.loadingEarlier = false;
         _emit();
+        if (state.refreshQueued) {
+          state.refreshQueued = false;
+          unawaited(loadMessages(id));
+        }
       }
     }
   }
 
   void _merge(LiveConversationState state, List<LiveChatMessage> incoming) {
+    if (incoming.isEmpty) return;
     final byId = {for (final item in state.messages) item.id: item};
     for (final item in incoming) {
       byId[item.id] = item;
-      if (item.requestId != null) {
+      if (item.requestId != null && item.senderId == userId) {
         state.pending.removeWhere(
           (pending) => pending.requestId == item.requestId,
         );
@@ -203,22 +370,35 @@ class LiveChatController extends ChangeNotifier {
     if (!isAuthenticated || _disposed) return;
     final state = conversation(id);
     // Only acknowledge messages fetched and actually displayed by the caller.
-    if (displayedMessageId <= state.readThrough ||
+    if (state.reading ||
+        displayedMessageId <= state.readThrough ||
         displayedMessageId > (state.syncCursor ?? 0) ||
         !state.messages.any((message) => message.id == displayedMessageId)) {
       return;
     }
     final revision = api.sessionRevision;
     try {
-      await api.patch(
+      state.reading = true;
+      final result = await api.patch(
         'me/conversations/$id/read',
         body: {'last_read_message_id': displayedMessageId},
       );
       if (!_valid(revision)) return;
       state.readThrough = max(state.readThrough, displayedMessageId);
+      final data = result['data'];
+      final peer = data is Map
+          ? (data['other_last_read_message_id'] as num?)?.toInt() ?? 0
+          : 0;
+      state.peerReadThrough = max(state.peerReadThrough, peer);
+      final index = _threads.indexWhere((item) => item.id == id);
+      if (index >= 0) {
+        _threads[index] = _threads[index].withReceipts(state.readThrough, peer);
+      }
       _emit();
     } catch (_) {
       // A failed read receipt never hides unread messages. Retry next view/poll.
+    } finally {
+      state.reading = false;
     }
   }
 
@@ -232,7 +412,7 @@ class LiveChatController extends ChangeNotifier {
 
   Future<void> sendText(int id, String value) async {
     final text = value.trim();
-    if (text.isEmpty || text.runes.length > 5000 || !isAuthenticated) return;
+    if (text.isEmpty || text.runes.length > 4000 || !isAuthenticated) return;
     await _newPending(
       id,
       PendingChatMessage(requestId: _requestId(), type: 'text', text: text),
@@ -279,6 +459,27 @@ class LiveChatController extends ChangeNotifier {
     );
   }
 
+  Future<void> sendAttachment(int id, ChatAttachment file) {
+    if (file.type == 'photo') return sendPhoto(id, file.bytes!);
+    return _newPending(
+      id,
+      PendingChatMessage(
+        requestId: _requestId(),
+        type: file.type,
+        bytes: file.bytes!,
+        fileName: file.name,
+      ),
+    );
+  }
+
+  Future<Uint8List> downloadAttachment(ChatAttachment file) async {
+    final bytes = await api.getBytes(file.url!, attachment: true);
+    if (bytes.length != file.size) {
+      throw const CommerceException(502, 'Incomplete attachment');
+    }
+    return bytes;
+  }
+
   Future<void> _newPending(int id, PendingChatMessage pending) async {
     if (!isAuthenticated || _disposed) return;
     conversation(id).pending.add(pending);
@@ -308,9 +509,10 @@ class LiveChatController extends ChangeNotifier {
         'type': pending.type,
         'client_request_id': pending.requestId,
       };
-      final json = pending.type == 'photo'
+      final json = pending.bytes != null
           ? await api.multipart(
               'me/conversations/$id/messages',
+              field: pending.type == 'photo' ? 'photo' : 'attachment',
               bytes: pending.bytes!,
               fileName: pending.fileName!,
               fields: fields,
@@ -345,6 +547,8 @@ class LiveChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _watchers.clear();
+    _disconnect();
     api.removeListener(_sessionChanged);
     _threads.clear();
     _conversations.clear();

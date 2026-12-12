@@ -18,6 +18,9 @@ dependencies:
   http_parser: ^4.1.2
   flutter_secure_storage: ^11.2.0
   image_picker: ^1.2.4
+  url_launcher: ^6.3.3
+  file_picker: ^13.6.1
+  audioplayers: ^6.8.1
 
 dev_dependencies:
   flutter_test:
@@ -29,6 +32,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/chats/photos.webp
+    - assets/images/chats/anonymous.jpg
     - assets/images/cart/photos.webp
     - assets/images/profile/reference.png
     - assets/images/home/shortcuts.webp

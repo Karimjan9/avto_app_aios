@@ -16,12 +16,14 @@ class SellerProfilePage extends StatefulWidget {
     required this.controller,
     required this.ensureAuthenticated,
     required this.onOpenListing,
+    this.excludeListingId,
     this.favorites,
     this.disposeController = false,
   });
   final SellerProfileController controller;
   final Future<bool> Function() ensureAuthenticated;
   final ValueChanged<Listing> onOpenListing;
+  final int? excludeListingId;
   final MarketplaceSearchController? favorites;
   final bool disposeController;
 
@@ -152,8 +154,11 @@ class _SellerProfilePageState extends State<SellerProfilePage> {
                                 child: Row(
                                   children: [
                                     _Tab(
-                                      label:
-                                          '${SellerText.listings.of(context)} · ${profile.listingCount}',
+                                      label: widget.excludeListingId == null
+                                          ? '${SellerText.listings.of(context)} · ${profile.listingCount}'
+                                          : SellerText.otherListings.of(
+                                              context,
+                                            ),
                                       selected: !_reviews,
                                       onTap: () =>
                                           setState(() => _reviews = false),
@@ -202,6 +207,11 @@ class _SellerProfilePageState extends State<SellerProfilePage> {
 
   List<Widget> _listingSlivers() {
     final state = _controller.listings;
+    final items = widget.excludeListingId == null
+        ? state.items
+        : state.items
+              .where((item) => item.id != widget.excludeListingId)
+              .toList();
     return [
       if (state.error != null)
         SliverToBoxAdapter(
@@ -212,13 +222,17 @@ class _SellerProfilePageState extends State<SellerProfilePage> {
             ),
           ),
         ),
-      if (state.loading && state.items.isEmpty)
+      if (state.loading && items.isEmpty)
         const SliverToBoxAdapter(child: _LoadingPanel())
-      else if (state.items.isEmpty && state.error == null)
+      else if (items.isEmpty && state.error == null && !state.hasMore)
         SliverToBoxAdapter(
           child: _EmptyPanel(
             icon: Icons.inventory_2_outlined,
-            title: SellerText.noListings.of(context),
+            title:
+                (widget.excludeListingId == null
+                        ? SellerText.noListings
+                        : SellerText.noOtherListings)
+                    .of(context),
           ),
         )
       else
@@ -234,7 +248,7 @@ class _SellerProfilePageState extends State<SellerProfilePage> {
                     160 + MediaQuery.textScalerOf(context).scale(90),
               ),
               delegate: SliverChildBuilderDelegate((context, index) {
-                final item = state.items[index];
+                final item = items[index];
                 return _SellerListingCard(
                   listing: item,
                   favorite:
@@ -244,7 +258,7 @@ class _SellerProfilePageState extends State<SellerProfilePage> {
                       : () => widget.favorites!.toggleFavorite(item),
                   onTap: () => widget.onOpenListing(item),
                 );
-              }, childCount: state.items.length),
+              }, childCount: items.length),
             ),
           ),
         ),

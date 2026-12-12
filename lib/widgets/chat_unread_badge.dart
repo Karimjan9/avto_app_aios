@@ -3,9 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/app_strings.dart';
 
 class ChatUnreadBadge extends StatelessWidget {
-  const ChatUnreadBadge({super.key, required this.count});
+  const ChatUnreadBadge({
+    super.key,
+    required this.count,
+    this.excluded = false,
+  });
 
   final int count;
+  final bool excluded;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -15,7 +20,7 @@ class ChatUnreadBadge extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 21, minHeight: 21),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: const Color(0xFFB91C1C),
+        color: excluded ? const Color(0xFF70747B) : const Color(0xFFB91C1C),
         borderRadius: BorderRadius.circular(24),
       ),
       child: Center(

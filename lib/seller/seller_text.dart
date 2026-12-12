@@ -8,11 +8,33 @@ enum SellerText {
   shop('Do‘kon', 'Магазин', 'Shop'),
   privateSeller('Xususiy sotuvchi', 'Частный продавец', 'Private seller'),
   listings('E’lonlar', 'Объявления', 'Listings'),
+  otherListings('Boshqa e’lonlar', 'Другие объявления', 'Other listings'),
+  sellerListings(
+    'Sotuvchining boshqa e’lonlari',
+    'Другие объявления продавца',
+    'More listings from this seller',
+  ),
+  noOtherListings(
+    'Sotuvchida hozircha boshqa e’lonlar yo‘q',
+    'У продавца пока нет других объявлений',
+    'This seller has no other listings yet',
+  ),
   reviews('Sharhlar', 'Отзывы', 'Reviews'),
   about('Sotuvchi haqida', 'О продавце', 'About the seller'),
   address('Manzil', 'Адрес', 'Address'),
   branches('Filiallar', 'Филиалы', 'Branches'),
   phone('Telefon', 'Телефон', 'Phone'),
+  call('Sotuvchiga qo‘ng‘iroq qilish', 'Позвонить продавцу', 'Call seller'),
+  noPhone(
+    'Telefon raqami mavjud emas',
+    'Номер телефона недоступен',
+    'Phone number unavailable',
+  ),
+  dialerUnavailable(
+    'Telefon ilovasini ochib bo‘lmadi',
+    'Не удалось открыть приложение для звонков',
+    'Could not open the phone app',
+  ),
   copyPhone('Telefonni nusxalash', 'Скопировать телефон', 'Copy phone'),
   copied('Nusxalandi', 'Скопировано', 'Copied'),
   noAddress(

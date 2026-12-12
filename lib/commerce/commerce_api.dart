@@ -6,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
+import '../chat/chat_attachment.dart';
+
 class CommerceException implements Exception {
   const CommerceException(
     this.statusCode,
@@ -68,6 +70,13 @@ class CommerceApi extends ChangeNotifier {
   bool get isAuthenticated => _token != null && userId != null;
   int? get userId => _user?['id'] as int?;
   String? get userName => _user?['name'] as String?;
+  String? get userAvatarUrl {
+    final value = _user?['avatar_url'];
+    if (value is! String || value.trim().isEmpty) return null;
+    final uri = Uri.tryParse(value.trim());
+    return uri == null ? null : baseUri.resolveUri(uri).toString();
+  }
+
   String? get userEmail => _user?['email'] as String?;
   int get sessionRevision => _revision;
 
@@ -101,7 +110,7 @@ class CommerceApi extends ChangeNotifier {
       _authenticate('auth/login', {
         'email': email.trim(),
         'password': password,
-        'device_name': 'Avto mobile',
+        'device_name': 'Avto ${defaultTargetPlatform.name}',
       });
 
   Future<void> register({
@@ -113,7 +122,7 @@ class CommerceApi extends ChangeNotifier {
     'email': email.trim(),
     'password': password,
     'password_confirmation': password,
-    'device_name': 'Avto mobile',
+    'device_name': 'Avto ${defaultTargetPlatform.name}',
   });
 
   Future<void> _authenticate(String path, Map<String, dynamic> body) async {
@@ -157,6 +166,38 @@ class CommerceApi extends ChangeNotifier {
       } catch (_) {
         // Local sign-out completes even when the connection is unavailable.
       }
+    }
+  }
+
+  /// The authenticated stream carries refresh hints only. Never put a token in a URL.
+  Stream<void> chatChanges(Future<void> abort) async* {
+    final request =
+        http.AbortableRequest(
+            'GET',
+            baseUri.resolve('me/conversations/stream'),
+            abortTrigger: abort,
+          )
+          ..followRedirects = false
+          ..headers.addAll({
+            'Accept': 'text/event-stream',
+            'Authorization': 'Bearer ${_requireToken()}',
+          });
+    final response = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode != 200 ||
+        !(response.headers['content-type'] ?? '').startsWith(
+          'text/event-stream',
+        )) {
+      await response.stream.listen(null).cancel();
+      return;
+    }
+    await for (final line
+        in response.stream
+            .timeout(const Duration(seconds: 45))
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())) {
+      if (line == 'data: ready' || line == 'data: change') yield null;
     }
   }
 
@@ -210,16 +251,23 @@ class CommerceApi extends ChangeNotifier {
   }) async {
     final token = _requireToken();
     final revision = _revision;
-    if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
-      throw const CommerceException(422, 'Invalid photo size');
+    if (bytes.isEmpty || bytes.length > ChatAttachment.maxBytes) {
+      throw const CommerceException(422, 'Invalid file size');
+    }
+    final attachment = field == 'attachment';
+    if (attachment &&
+        !ChatAttachment.validName(fileName, fields['type'] ?? '')) {
+      throw const CommerceException(422, 'Unsupported attachment');
     }
     final extension = fileName.split('.').last.toLowerCase();
-    final type = switch (extension) {
-      'jpg' || 'jpeg' => 'jpeg',
-      'png' => 'png',
-      'webp' => 'webp',
-      _ => throw const CommerceException(422, 'Unsupported photo format'),
-    };
+    final type = attachment
+        ? 'octet-stream'
+        : switch (extension) {
+            'jpg' || 'jpeg' => 'jpeg',
+            'png' => 'png',
+            'webp' => 'webp',
+            _ => throw const CommerceException(422, 'Unsupported photo format'),
+          };
     final request = http.MultipartRequest('POST', _uri(path))
       ..followRedirects = false
       ..headers.addAll({
@@ -231,8 +279,8 @@ class CommerceApi extends ChangeNotifier {
         http.MultipartFile.fromBytes(
           field,
           bytes,
-          filename: 'photo.$extension',
-          contentType: MediaType('image', type),
+          filename: attachment ? fileName : 'photo.$extension',
+          contentType: MediaType(attachment ? 'application' : 'image', type),
         ),
       );
     try {
@@ -245,13 +293,15 @@ class CommerceApi extends ChangeNotifier {
     }
   }
 
-  Future<Uint8List> getBytes(String path) async {
+  Future<Uint8List> getBytes(String path, {bool attachment = false}) async {
     final token = _requireToken();
     final revision = _revision;
     final request = http.Request('GET', _uri(path))
       ..followRedirects = false
       ..headers.addAll({
-        'Accept': 'image/jpeg,image/png,image/webp',
+        'Accept': attachment
+            ? 'application/octet-stream'
+            : 'image/jpeg,image/png,image/webp',
         'Authorization': 'Bearer $token',
       });
     try {
@@ -261,9 +311,11 @@ class CommerceApi extends ChangeNotifier {
         _decode(response);
       }
       final type = response.headers['content-type']?.split(';').first;
-      if (!const {'image/jpeg', 'image/png', 'image/webp'}.contains(type) ||
-          response.bodyBytes.length > 8 * 1024 * 1024) {
-        throw const CommerceException(502, 'Invalid photo response');
+      final validType = attachment
+          ? type == 'application/octet-stream'
+          : const {'image/jpeg', 'image/png', 'image/webp'}.contains(type);
+      if (!validType || response.bodyBytes.length > ChatAttachment.maxBytes) {
+        throw const CommerceException(502, 'Invalid file response');
       }
       return response.bodyBytes;
     } on CommerceException catch (error) {

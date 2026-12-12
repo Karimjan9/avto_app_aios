@@ -60,13 +60,14 @@ class _LineIconPainter extends CustomPainter {
           ..moveTo(6.5, 23)
           ..quadraticBezierTo(16, 20, 25.5, 23);
       case LineIconType.filter:
+        pen.strokeWidth = 2.2;
         path
-          ..moveTo(4, 8)
-          ..lineTo(28, 8)
+          ..moveTo(4, 8.5)
+          ..lineTo(28, 8.5)
           ..moveTo(8, 16)
           ..lineTo(24, 16)
-          ..moveTo(12.5, 24)
-          ..lineTo(19.5, 24);
+          ..moveTo(12.5, 23.5)
+          ..lineTo(19.5, 23.5);
       case LineIconType.search:
         canvas.drawCircle(const Offset(13.8, 13.5), 9.2, pen);
         path

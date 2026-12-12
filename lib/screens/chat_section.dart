@@ -1,14 +1,28 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../chat/chat_controller.dart';
 import '../chat/chat_data.dart';
+import '../chat/chat_attachment.dart';
+import '../commerce/chat_controller.dart';
+import '../commerce/chat_models.dart';
+import '../commerce/chat_text.dart';
+import '../widgets/chat_attachments.dart';
+import '../widgets/chat_bubble.dart';
+import '../widgets/profile_artwork.dart';
 import '../l10n/app_strings.dart';
+import '../widgets/chat_message_style.dart';
+import '../widgets/chat_phone_button.dart';
 import '../widgets/chat_photo.dart';
+import '../widgets/chat_seller_button.dart';
 import '../widgets/chat_unread_badge.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/line_icon.dart';
 import 'chat_actions.dart';
+import 'preview_seller.dart';
 
 enum _InboxFilter {
   all(AppText.all),
@@ -75,9 +89,8 @@ class _ChatsSectionState extends State<ChatsSection> {
       case ChatAction.delete:
         final confirmed = await confirmChatDeletion(context, thread);
         if (mounted && confirmed) await controller.deleteThread(thread);
-      case ChatAction.details:
-        final open = await showChatDetails(context, thread, controller);
-        if (mounted && open) await _open(thread);
+      case ChatAction.exclude:
+        await controller.setExcluded(thread, !controller.isExcluded(thread));
       case null:
         break;
     }
@@ -111,13 +124,18 @@ class _ChatsSectionState extends State<ChatsSection> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
-      final threads = _visibleThreads(context);
+      final matches = _visibleThreads(context);
       final searching = _search.text.trim().isNotEmpty;
-      final pinned = widget.controller.pinnedThreads
-          .where(threads.contains)
-          .toList();
+      final pinned = searching
+          ? const <ChatThread>[]
+          : widget.controller.pinnedThreads.where(matches.contains).toList();
+      final threads = searching
+          ? matches
+          : matches
+                .where((thread) => !widget.controller.isPinned(thread))
+                .toList();
       final unread = _filter == _InboxFilter.unread
-          ? threads.fold(
+          ? matches.fold(
               0,
               (total, thread) => total + widget.controller.unreadFor(thread),
             )
@@ -197,7 +215,7 @@ class _ChatsSectionState extends State<ChatsSection> {
                     ],
                   ),
                 ),
-                if (threads.isEmpty)
+                if (matches.isEmpty)
                   SliverToBoxAdapter(
                     child: GlassSurface(
                       radius: 18,
@@ -208,7 +226,7 @@ class _ChatsSectionState extends State<ChatsSection> {
                       ),
                     ),
                   )
-                else
+                else if (threads.isNotEmpty)
                   DecoratedSliver(
                     decoration: GlassSurface.decoration(radius: 18),
                     sliver: SliverPadding(
@@ -384,6 +402,14 @@ class _PinnedChats extends StatelessWidget {
   final ValueChanged<ChatThread> onOpen;
   final ValueChanged<ChatThread> onActions;
 
+  Widget _card(ChatThread thread) => _PinnedChatCard(
+    key: ValueKey('pinned-chat-${thread.id}'),
+    thread: thread,
+    controller: controller,
+    onPressed: () => onOpen(thread),
+    onLongPress: () => onActions(thread),
+  );
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -425,35 +451,35 @@ class _PinnedChats extends StatelessWidget {
             style: const TextStyle(fontSize: 12, color: Color(0xFF626973)),
           ),
         )
+      else if (threads.length == 1)
+        _card(threads.single)
       else
         LayoutBuilder(
           builder: (context, bounds) {
-            const gap = 8.0;
-            final width = switch (threads.length) {
-              1 => bounds.maxWidth,
-              2 => (bounds.maxWidth - gap) / 2,
-              _ => (bounds.maxWidth - 2 * gap - 14) / 2,
-            };
-            return SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (index, thread) in threads.indexed) ...[
-                      if (index > 0) const SizedBox(width: gap),
-                      SizedBox(
-                        width: width,
-                        child: _PinnedChatCard(
-                          key: ValueKey('pinned-chat-${thread.id}'),
-                          thread: thread,
-                          controller: controller,
-                          onPressed: () => onOpen(thread),
-                          onLongPress: () => onActions(thread),
-                        ),
-                      ),
-                    ],
-                  ],
+            final behavior = ScrollConfiguration.of(context);
+            final slotWidth = bounds.maxWidth / 2;
+            return ScrollConfiguration(
+              behavior: behavior.copyWith(
+                dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse},
+              ),
+              child: SizedBox(
+                // Allow two lines each for the seller, listing and last message.
+                height: 32 + 7 * MediaQuery.textScalerOf(context).scale(13),
+                child: CarouselView(
+                  key: PageStorageKey((
+                    'pinned-chats',
+                    threads.first.id,
+                    threads.length,
+                  )),
+                  itemExtent: slotWidth,
+                  shrinkExtent: slotWidth,
+                  infinite: true,
+                  itemSnapping: true,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  backgroundColor: Colors.transparent,
+                  itemClipBehavior: Clip.none,
+                  enableSplash: false,
+                  children: threads.map(_card).toList(),
                 ),
               ),
             );
@@ -568,6 +594,7 @@ class _PinnedChatCard extends StatelessWidget {
                         ChatUnreadBadge(
                           key: ValueKey('pinned-unread-${thread.id}'),
                           count: unread,
+                          excluded: controller.isExcluded(thread),
                         ),
                       ],
                     ],
@@ -580,11 +607,14 @@ class _PinnedChatCard extends StatelessWidget {
               controller.previewFor(thread, language),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12,
-                height: 1.25,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF686970),
+              style: chatPreviewStyle(
+                const TextStyle(
+                  fontSize: 12,
+                  height: 1.25,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF686970),
+                ),
+                excluded: controller.isPreviewExcluded(thread),
               ),
             ),
           ],
@@ -628,11 +658,11 @@ class _ChatTile extends StatelessWidget {
             final photoWidth = (bounds.maxWidth * .282).clamp(76.0, 136.0);
             return Row(
               children: [
-                ChatPhoto(
-                  source: thread.productImage,
+                ChatThumbnail(
                   width: photoWidth,
                   height: photoWidth * .625,
-                  radius: 11,
+                  avatarImage: thread.avatarImage,
+                  child: ChatPhoto(source: thread.productImage, radius: 11),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -707,11 +737,14 @@ class _ChatTile extends StatelessWidget {
                               controller.previewFor(thread, language),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                height: 1.3,
-                                color: Color(0xFF686970),
-                                fontWeight: FontWeight.w700,
+                              style: chatPreviewStyle(
+                                const TextStyle(
+                                  fontSize: 12,
+                                  height: 1.3,
+                                  color: Color(0xFF686970),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                excluded: controller.isPreviewExcluded(thread),
                               ),
                             ),
                           ),
@@ -720,6 +753,7 @@ class _ChatTile extends StatelessWidget {
                             ChatUnreadBadge(
                               key: ValueKey('unread-${thread.id}'),
                               count: unread,
+                              excluded: controller.isExcluded(thread),
                             ),
                           ],
                         ],
@@ -785,7 +819,70 @@ class ChatConversationPage extends StatefulWidget {
 
 class _ChatConversationPageState extends State<ChatConversationPage> {
   final _message = TextEditingController();
+  bool _picking = false;
+
+  Future<void> _attach(String type) async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    try {
+      ChatAttachment? file;
+      if (type == 'photo') {
+        final image = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+        );
+        if (image == null) return;
+        if (await image.length() > ChatAttachment.maxBytes) {
+          throw ChatFileProblem.size;
+        }
+        final bytes = await image.readAsBytes();
+        final ext = LiveChatController.validatePhoto(bytes);
+        file = ChatAttachment.local('photo', 'photo.$ext', bytes);
+      } else {
+        file = await pickChatFile(type);
+      }
+      if (!mounted || file == null) return;
+      final send = await confirmChatFile(context, file);
+      if (!mounted || !send) return;
+      widget.controller.send(
+        widget.thread,
+        type == 'photo' ? ChatText.photo.of(context) : file.name,
+        attachment: file,
+      );
+      _scrollToBottom();
+    } on ChatPhotoException catch (error) {
+      if (mounted) {
+        showChatFileError(
+          context,
+          error.tooLarge ? ChatFileProblem.size : ChatFileProblem.format,
+        );
+      }
+    } catch (error) {
+      if (mounted) showChatFileError(context, error);
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
   final _scroll = ScrollController();
+
+  Future<void> _openSeller() async {
+    final listing = await Navigator.of(context).push<ChatThread>(
+      MaterialPageRoute(
+        builder: (_) => PreviewSellerPage(current: widget.thread),
+      ),
+    );
+    if (!mounted || listing == null) return;
+    final controller = widget.controller;
+    final thread = await controller.listingThread(listing);
+    if (!mounted) return;
+    controller.markRead(thread);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            ChatConversationPage(thread: thread, controller: controller),
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -798,6 +895,10 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
     if (!widget.controller.send(widget.thread, _message.text)) return;
     HapticFeedback.lightImpact();
     _message.clear();
+    _scrollToBottom();
+  }
+
+  void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       _scroll.animateTo(
@@ -841,16 +942,15 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                             size: 22,
                           ),
                         ),
-                        ChatPhoto(
-                          source: thread.avatarImage,
-                          width: 42,
-                          height: 42,
-                          radius: 21,
-                        ),
-                        const SizedBox(width: 12),
+                        ChatAvatar(source: thread.avatarImage, size: 42),
+                        const SizedBox(width: 6),
+                        ChatPhoneButton(phone: thread.sellerPhone),
+                        const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             thread.sellerName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.w700,
@@ -883,6 +983,8 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                                   children: [
                                     Text(
                                       thread.title.inLanguage(language),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         fontSize: 15,
                                         fontWeight: FontWeight.w700,
@@ -891,6 +993,8 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                                     const SizedBox(height: 4),
                                     Text(
                                       thread.priceLabel(language),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         fontSize: 13,
                                         color: Color(0xFF6B707B),
@@ -899,6 +1003,8 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                                   ],
                                 ),
                               ),
+                              const SizedBox(width: 6),
+                              ChatSellerButton(onOpen: _openSeller),
                             ],
                           ),
                         ),
@@ -910,6 +1016,7 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                       listenable: widget.controller,
                       builder: (context, _) {
                         final messages = widget.controller.messagesFor(thread);
+                        final excluded = widget.controller.isExcluded(thread);
                         if (messages.isEmpty) {
                           return Padding(
                             padding: const EdgeInsets.all(24),
@@ -939,65 +1046,42 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                           itemBuilder: (context, index) {
                             final message =
                                 messages[messages.length - 1 - index];
-                            return Align(
-                              alignment: message.outgoing
-                                  ? Alignment.centerRight
-                                  : Alignment.centerLeft,
-                              child: Container(
-                                constraints: BoxConstraints(
-                                  maxWidth:
-                                      MediaQuery.sizeOf(context).width
-                                          .clamp(0, 540) *
-                                      .76,
-                                ),
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.fromLTRB(
-                                  14,
-                                  11,
-                                  12,
-                                  8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: message.outgoing
-                                      ? const Color(0xFFDEE8FF)
-                                      : Colors.white.withValues(alpha: .86),
-                                  borderRadius: BorderRadius.only(
-                                    topLeft: const Radius.circular(19),
-                                    topRight: const Radius.circular(19),
-                                    bottomLeft: Radius.circular(
-                                      message.outgoing ? 19 : 5,
-                                    ),
-                                    bottomRight: Radius.circular(
-                                      message.outgoing ? 5 : 19,
-                                    ),
-                                  ),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: .85),
-                                  ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
+                            final dimmed = excluded && !message.outgoing;
+                            final attachment = message.attachment;
+                            return ChatBubble(
+                              key: ValueKey('chat-message-${message.id}'),
+                              outgoing: message.outgoing,
+                              sender: thread.sellerName,
+                              avatar: message.outgoing
+                                  ? const ProfileAvatar(size: 30)
+                                  : null,
+                              avatarUrl: message.outgoing
+                                  ? null
+                                  : thread.avatarImage,
+                              excluded: excluded,
+                              seen: message.readByPeer,
+                              time: message.time,
+                              child: attachment == null
+                                  ? Text(
                                       message.textFor(language),
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 15,
                                         height: 1.4,
-                                        color: Color(0xFF202A3C),
+                                        color: dimmed
+                                            ? excludedMessageColor
+                                            : const Color(0xFF202A3C),
                                       ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      message.time,
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        color: Color(0xFF7A8497),
+                                    )
+                                  : attachment.type == 'photo'
+                                  ? ClipRRect(
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: Image.memory(
+                                        attachment.bytes!,
+                                        height: 180,
+                                        fit: BoxFit.cover,
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                                    )
+                                  : ChatFileTile(file: attachment),
                             );
                           },
                         );
@@ -1011,10 +1095,14 @@ class _ChatConversationPageState extends State<ChatConversationPage> {
                       radius: 28,
                       blurBackdrop: false,
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 4, 5, 4),
+                        padding: const EdgeInsets.fromLTRB(4, 4, 5, 4),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
+                            ChatAttachmentButton(
+                              enabled: !_picking,
+                              onSelected: _attach,
+                            ),
                             Expanded(
                               child: TextField(
                                 key: const ValueKey('message-input'),

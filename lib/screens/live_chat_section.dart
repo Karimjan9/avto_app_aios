@@ -6,8 +6,11 @@ import '../commerce/chat_controller.dart';
 import '../commerce/chat_models.dart';
 import '../commerce/chat_text.dart';
 import '../marketplace_api.dart';
+import '../widgets/chat_message_style.dart';
+import '../widgets/chat_photo.dart';
 import '../widgets/chat_unread_badge.dart';
 import '../widgets/glass_surface.dart';
+import 'chat_actions.dart';
 import 'live_chat_conversation.dart';
 
 class LiveChatsSection extends StatefulWidget {
@@ -16,10 +19,12 @@ class LiveChatsSection extends StatefulWidget {
     required this.controller,
     required this.ensureAuthenticated,
     required this.onOpenListing,
+    this.onOpenSeller,
   });
   final LiveChatController controller;
   final Future<bool> Function() ensureAuthenticated;
   final ValueChanged<Listing> onOpenListing;
+  final OpenChatSeller? onOpenSeller;
 
   @override
   State<LiveChatsSection> createState() => _LiveChatsSectionState();
@@ -40,16 +45,26 @@ class _LiveChatsSectionState extends State<LiveChatsSection>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) widget.controller.loadInbox();
     });
-    _timer = Timer.periodic(const Duration(seconds: 20), (_) {
-      if (mounted && _resumed && (ModalRoute.of(context)?.isCurrent ?? true)) {
-        widget.controller.loadInbox();
-      }
+    if (_resumed) widget.controller.watch(_syncVisible);
+    _timer = Timer.periodic(const Duration(seconds: 4), (timer) {
+      if (!widget.controller.connected || timer.tick % 8 == 0) _syncVisible();
     });
+  }
+
+  void _syncVisible() {
+    if (mounted && _resumed && (ModalRoute.of(context)?.isCurrent ?? true)) {
+      widget.controller.loadInbox();
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _resumed = state == AppLifecycleState.resumed;
+    if (_resumed) {
+      widget.controller.watch(_syncVisible);
+    } else {
+      widget.controller.unwatch(_syncVisible);
+    }
     if (_resumed && (ModalRoute.of(context)?.isCurrent ?? true)) {
       widget.controller.loadInbox();
     }
@@ -58,6 +73,7 @@ class _LiveChatsSectionState extends State<LiveChatsSection>
   @override
   void dispose() {
     _timer?.cancel();
+    widget.controller.unwatch(_syncVisible);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -76,10 +92,22 @@ class _LiveChatsSectionState extends State<LiveChatsSection>
           thread: thread,
           ensureAuthenticated: widget.ensureAuthenticated,
           onOpenListing: widget.onOpenListing,
+          onOpenSeller: widget.onOpenSeller,
         ),
       ),
     );
     if (mounted) await widget.controller.loadInbox();
+  }
+
+  Future<void> _showActions(LiveChatThread thread) async {
+    final controller = widget.controller;
+    final revision = controller.api.sessionRevision;
+    final excluded = controller.isExcluded(thread.id);
+    final action = await showLiveChatActions(context, excluded: excluded);
+    if (!mounted || controller.api.sessionRevision != revision) return;
+    if (action == ChatAction.exclude) {
+      await controller.setExcluded(thread.id, !excluded);
+    }
   }
 
   @override
@@ -160,7 +188,9 @@ class _LiveChatsSectionState extends State<LiveChatsSection>
                           for (final thread in controller.threads)
                             _ThreadTile(
                               thread: thread,
+                              excluded: controller.isExcluded(thread.id),
                               onTap: () => _open(thread),
+                              onLongPress: () => _showActions(thread),
                             ),
                           if (controller.inboxHasMore)
                             TextButton(
@@ -185,9 +215,15 @@ class _LiveChatsSectionState extends State<LiveChatsSection>
 }
 
 class _ThreadTile extends StatelessWidget {
-  const _ThreadTile({required this.thread, required this.onTap});
+  const _ThreadTile({
+    required this.thread,
+    required this.excluded,
+    required this.onTap,
+    required this.onLongPress,
+  });
   final LiveChatThread thread;
-  final VoidCallback onTap;
+  final bool excluded;
+  final VoidCallback onTap, onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -202,16 +238,18 @@ class _ThreadTile extends StatelessWidget {
     return InkWell(
       key: ValueKey('live-thread-${thread.id}'),
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(18),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 4),
         child: Row(
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: SizedBox(
-                width: 58,
-                height: 58,
+            ChatThumbnail(
+              width: 58,
+              height: 58,
+              avatarImage: thread.otherUserAvatarUrl,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
                 child: thread.listing?.imageUrl == null
                     ? const ColoredBox(
                         color: Color(0xFFE2E5EA),
@@ -257,10 +295,14 @@ class _ThreadTile extends StatelessWidget {
                     preview,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: Color(0xFF626973),
-                      fontWeight: FontWeight.w700,
+                    style: chatPreviewStyle(
+                      const TextStyle(
+                        fontSize: 14,
+                        color: Color(0xFF626973),
+                        fontWeight: FontWeight.w700,
+                      ),
+                      excluded:
+                          excluded && message?.senderId == thread.otherUserId,
                     ),
                   ),
                 ],
@@ -269,7 +311,10 @@ class _ThreadTile extends StatelessWidget {
             if (thread.unreadCount > 0)
               Padding(
                 padding: const EdgeInsets.only(left: 8),
-                child: ChatUnreadBadge(count: thread.unreadCount),
+                child: ChatUnreadBadge(
+                  count: thread.unreadCount,
+                  excluded: excluded,
+                ),
               ),
           ],
         ),

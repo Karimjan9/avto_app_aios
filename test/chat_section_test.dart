@@ -1,15 +1,17 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:avto_market/main.dart';
 import 'package:avto_market/l10n/app_language.dart';
 import 'package:avto_market/settings/language_controller.dart';
+import 'package:avto_market/widgets/chat_photo.dart';
 import 'package:avto_market/widgets/chat_unread_badge.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
-const _threadIds = [
-  'cobalt',
-  'headlight',
+const _pinnedIds = ['cobalt', 'headlight'];
+const _regularIds = [
   'cobalt-white',
   'kia-k5',
   'oil-filter',
@@ -18,9 +20,8 @@ const _threadIds = [
   'brake-pads',
   'kia-black',
 ];
-const _unreadIds = [
-  'cobalt',
-  'headlight',
+const _threadIds = [..._pinnedIds, ..._regularIds];
+const _regularUnreadIds = [
   'cobalt-white',
   'kia-k5',
   'oil-filter',
@@ -125,7 +126,7 @@ void main() {
     tester,
   ) async {
     await openChats(tester);
-    expectThreads(tester, _threadIds);
+    expectThreads(tester, _regularIds);
     expect(find.text('365 000 000 сум'), findsOneWidget);
 
     await tester.enterText(search, 'AutoParts');
@@ -148,15 +149,66 @@ void main() {
 
     await tester.enterText(search, '');
     await tester.pumpAndSettle();
-    expectThreads(tester, _threadIds);
+    expectThreads(tester, _regularIds);
+    expect(pinnedThread('headlight'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('seller photos and anonymous avatars follow the conversation', (
+    tester,
+  ) async {
+    await openChats(tester);
+    final seller = find.descendant(
+      of: thread('cobalt-white'),
+      matching: find.byType(ChatAvatar),
+    );
+    expect(tester.widget<ChatAvatar>(seller).source, isNotNull);
+    final anonymous = find.image(const AssetImage(ChatAvatar.defaultAsset));
+    expect(
+      find.descendant(of: thread('oil-filter'), matching: anonymous),
+      findsOneWidget,
+    );
+    await tester.tap(thread('oil-filter'));
+    await tester.pumpAndSettle();
+    expect(composer, findsOneWidget);
+    expect(anonymous, findsOneWidget);
+  });
+
+  testWidgets(
+    'seller button opens only the other listings of the same seller',
+    (tester) async {
+      await openChats(tester, size: const Size(320, 640));
+      await tester.tap(pinnedThread('cobalt'));
+      await tester.pumpAndSettle();
+      final phone = find.byKey(const ValueKey('chat-call-seller'));
+      expect(find.byIcon(Icons.phone_disabled_outlined), findsOneWidget);
+      expect(tester.widget<IconButton>(phone).onPressed, isNull);
+      expect(
+        tester.getCenter(phone).dx,
+        lessThan(tester.getCenter(find.text('Aziz').first).dx),
+      );
+      await tester.tap(find.byTooltip('Другие объявления продавца'));
+      await tester.pumpAndSettle();
+      expect(find.text('Aziz'), findsOneWidget);
+      expect(find.text('Chevrolet Cobalt'), findsNothing);
+      expect(find.text('Фара Gentra'), findsOneWidget);
+      expect(find.text('Колодки Cobalt'), findsNothing);
+      await tester.tap(find.text('Написать продавцу'));
+      await tester.pumpAndSettle();
+      expect(find.text('Aziz'), findsWidgets);
+      expect(find.text('Фара Gentra'), findsOneWidget);
+      expect(composer, findsOneWidget);
+      await goBack(tester);
+      expect(find.text('Chevrolet Cobalt'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('inbox styles the title, latest message and unread count', (
     tester,
   ) async {
     await openChats(tester);
-    expectThreads(tester, _threadIds);
+    expectThreads(tester, _regularIds);
     expect(search, findsOneWidget);
     expect(find.text('Поиск сообщений'), findsOneWidget);
     expect(filterMenu, findsOneWidget);
@@ -174,6 +226,7 @@ void main() {
     expect(cobalt.top, headlight.top);
     expect(cobalt.bottom, headlight.bottom);
     expect(cobalt.right, lessThan(headlight.left));
+    expect(cobalt.size, headlight.size);
     expect(tester.getRect(filterMenu).top, greaterThan(cobalt.bottom));
 
     final title = tester.widget<Text>(
@@ -191,7 +244,7 @@ void main() {
       tester.widget<Text>(pinnedPreview).style?.fontWeight,
       FontWeight.w700,
     );
-    final mountedUnread = _unreadIds.where(
+    final mountedUnread = _regularUnreadIds.where(
       (id) => thread(id).evaluate().isNotEmpty,
     );
     expect(
@@ -212,7 +265,9 @@ void main() {
         const Color(0xFFB91C1C),
       );
     }
-    for (final id in ['cobalt', 'headlight']) {
+    for (final id in _pinnedIds) {
+      expect(thread(id), findsNothing);
+      expect(unreadBadge(id), findsNothing);
       final counter = pinnedBadge(id);
       expect(
         find.descendant(of: pinnedThread(id), matching: counter),
@@ -220,7 +275,7 @@ void main() {
       );
       expect(
         tester.widget<ChatUnreadBadge>(counter).count,
-        tester.widget<ChatUnreadBadge>(unreadBadge(id)).count,
+        id == 'cobalt' ? 2 : 1,
       );
     }
     final listPreview = find.descendant(
@@ -241,7 +296,7 @@ void main() {
       await openChats(tester);
       await selectFilter(tester, 'Непрочитанные');
       expect(find.text('Непрочитанные · 10'), findsOneWidget);
-      expectThreads(tester, _unreadIds);
+      expectThreads(tester, _regularUnreadIds);
       expect(find.text('Закреплённые'), findsOneWidget);
       expect(
         tester.getRect(filterMenu).top,
@@ -252,25 +307,49 @@ void main() {
       expect(composer, findsOneWidget);
       expect(find.text('Да, можно посмотреть сегодня.'), findsOneWidget);
       await goBack(tester);
-      expectThreads(tester, _unreadIds.where((id) => id != 'cobalt'));
+      expectThreads(tester, _regularUnreadIds);
+      expect(pinnedThread('cobalt'), findsNothing);
       expect(find.text('Непрочитанные · 8'), findsOneWidget);
 
       await tester.tap(thread('kia-k5'));
       await tester.pumpAndSettle();
       await goBack(tester);
-      expectThreads(
-        tester,
-        _unreadIds.where((id) => id != 'cobalt' && id != 'kia-k5'),
-      );
+      expectThreads(tester, _regularUnreadIds.where((id) => id != 'kia-k5'));
       expect(find.text('Непрочитанные · 7'), findsOneWidget);
 
       await selectFilter(tester, 'Все');
-      expectThreads(tester, _threadIds);
+      expectThreads(tester, _regularIds);
+      expect(pinnedThread('cobalt'), findsOneWidget);
       expect(unreadBadge('cobalt'), findsNothing);
       expect(pinnedBadge('cobalt'), findsNothing);
       expect(unreadBadge('kia-k5'), findsNothing);
     },
   );
+
+  testWidgets('pinned cards keep two equal slots and snap in both directions', (
+    tester,
+  ) async {
+    await openChats(tester);
+    final left = tester.getRect(pinnedThread('cobalt'));
+    final right = tester.getRect(pinnedThread('headlight'));
+    expect(left.left, greaterThanOrEqualTo(tester.getRect(inbox).left));
+    expect(right.right, lessThanOrEqualTo(tester.getRect(inbox).right));
+    expect(left.size, right.size);
+    await tester.drag(pinnedThread('cobalt'), const Offset(130, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(pinnedThread('headlight')), left);
+    expect(tester.getRect(pinnedThread('cobalt')), right);
+    await tester.drag(
+      pinnedThread('cobalt'),
+      const Offset(-130, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(pinnedThread('cobalt')), left);
+    expect(tester.getRect(pinnedThread('headlight')), right);
+    expect(composer, findsNothing);
+    expectThreads(tester, _regularIds);
+  });
 
   testWidgets('pinning and unpinning keep the conversation and unread counts', (
     tester,
@@ -281,24 +360,20 @@ void main() {
 
     await selectChatAction(tester, thread(id), 'Закрепить');
     expect(pinnedThread(id).hitTestable(), findsOneWidget);
-    expect(
-      tester.getRect(pinnedThread(id)).left,
-      lessThan(tester.getRect(pinnedThread('cobalt')).left),
-    );
+    final left = tester.getRect(pinnedThread(id));
+    final right = tester.getRect(pinnedThread('cobalt'));
+    expect(left.right, lessThan(right.left));
     expect(tester.widget<ChatUnreadBadge>(pinnedBadge(id)).count, 2);
-    expect(tester.widget<ChatUnreadBadge>(unreadBadge(id)).count, 2);
-    expect(
-      find.descendant(
-        of: thread(id),
-        matching: find.byIcon(Icons.push_pin_rounded),
-      ),
-      findsOneWidget,
-    );
+    expect(thread(id), findsNothing);
+    expect(unreadBadge(id), findsNothing);
+    expectThreads(tester, _regularIds.where((other) => other != id));
     expect(pinnedThread('headlight').hitTestable(), findsNothing);
-    await tester.drag(pinnedThread('cobalt'), const Offset(-170, 0));
+    await tester.drag(pinnedThread(id), const Offset(130, 0));
     await tester.pumpAndSettle();
-    expect(pinnedThread('headlight').hitTestable(), findsOneWidget);
-    await tester.drag(pinnedThread('cobalt'), const Offset(170, 0));
+    expect(tester.getRect(pinnedThread('headlight')), left);
+    expect(tester.getRect(pinnedThread(id)), right);
+    expect(pinnedThread('cobalt').hitTestable(), findsNothing);
+    await tester.drag(pinnedThread(id), const Offset(-130, 0));
     await tester.pumpAndSettle();
 
     await selectChatAction(tester, pinnedThread(id), 'Открепить');
@@ -313,7 +388,7 @@ void main() {
   ) async {
     await openChats(tester);
     await selectChatAction(tester, pinnedThread('cobalt'), 'Открепить');
-    await selectChatAction(tester, thread('headlight'), 'Открепить');
+    await selectChatAction(tester, pinnedThread('headlight'), 'Открепить');
     expect(pinnedThread('cobalt'), findsNothing);
     expect(pinnedThread('headlight'), findsNothing);
     expect(
@@ -328,70 +403,125 @@ void main() {
     expectThreads(tester, _threadIds);
   });
 
-  testWidgets('long press shows colored actions and opens chat details', (
+  testWidgets('a filter with only pinned chats does not show an empty inbox', (
     tester,
   ) async {
-    await openChats(tester, size: const Size(320, 568));
-    expect(thread('kia-black'), findsNothing);
-    await tester.scrollUntilVisible(
-      thread('cobalt-white'),
-      110,
-      scrollable: find
-          .descendant(of: inbox, matching: find.byType(Scrollable))
-          .first,
-    );
-    await tester.pumpAndSettle();
-    await tester.longPress(thread('cobalt-white'));
-    await tester.pumpAndSettle();
-
-    final rows = find.descendant(
-      of: chatActions,
-      matching: find.byType(ListTile),
-    );
-    final buttons = tester.widgetList<ListTile>(rows).toList();
-    expect(buttons.map((row) => (row.title! as Text).data), [
-      'Закрепить',
-      'Удалить',
-      'Подробности',
-    ]);
-    expect(
-      buttons.map((row) => (row.leading! as CircleAvatar).backgroundColor),
-      [
-        const Color(0xFFFCEDDA),
-        const Color(0xFFFBE2E5),
-        const Color(0xFFDFEAFF),
-      ],
-    );
-    expect(
-      tester.getRect(chatActions).top,
-      greaterThan(tester.getRect(actionPreview).bottom),
-    );
-    expect(
-      find.descendant(of: actionPreview, matching: find.text('Jasur')),
-      findsOneWidget,
-    );
-
-    await tester.tap(find.widgetWithText(ListTile, 'Подробности'));
-    await tester.pumpAndSettle();
-    final details = find.byType(BottomSheet);
-    expect(
-      find.descendant(of: details, matching: find.text('132 000 000 сум')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: details, matching: find.text('Jasur')),
-      findsOneWidget,
-    );
-    final unread = tester.widget<ListTile>(
-      find.widgetWithText(ListTile, 'Непрочитанные'),
-    );
-    expect((unread.trailing! as Text).data, '2');
-    await tester.tap(find.text('Открыть чат'));
-    await tester.pumpAndSettle();
-    expect(composer, findsOneWidget);
-    await goBack(tester);
-    expect(unreadBadge('cobalt-white'), findsNothing);
+    await openChats(tester);
+    await selectFilter(tester, 'Автотранспорт');
+    for (final id in ['cobalt-white', 'kia-k5', 'kia-black']) {
+      await selectChatAction(tester, thread(id), 'Закрепить');
+      expect(pinnedThread(id).hitTestable(), findsOneWidget);
+    }
+    expectThreads(tester, []);
+    expect(find.text('Чаты не найдены'), findsNothing);
+    await selectChatAction(tester, pinnedThread('kia-black'), 'Открепить');
+    expectThreads(tester, ['kia-black']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Exclude greys only the selected chat and keeps its unread count',
+    (tester) async {
+      await openChats(tester, size: const Size(320, 568));
+      expect(thread('kia-black'), findsNothing);
+      await tester.scrollUntilVisible(
+        thread('cobalt-white'),
+        110,
+        scrollable: find
+            .descendant(of: inbox, matching: find.byType(Scrollable))
+            .first,
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(thread('cobalt-white'));
+      await tester.pumpAndSettle();
+
+      final rows = find.descendant(
+        of: chatActions,
+        matching: find.byType(ListTile),
+      );
+      final buttons = tester.widgetList<ListTile>(rows).toList();
+      expect(buttons.map((row) => (row.title! as Text).data), [
+        'Закрепить',
+        'Удалить',
+        'Исключить',
+      ]);
+      expect(
+        buttons.map((row) => (row.leading! as CircleAvatar).backgroundColor),
+        [
+          const Color(0xFFFCEDDA),
+          const Color(0xFFFBE2E5),
+          const Color(0xFFE6E9EF),
+        ],
+      );
+      expect(
+        tester.getRect(chatActions).top,
+        greaterThan(tester.getRect(actionPreview).bottom),
+      );
+      expect(
+        find.descendant(of: actionPreview, matching: find.text('Jasur')),
+        findsOneWidget,
+      );
+
+      expect(find.text('Подробности'), findsNothing);
+      await tester.tap(find.widgetWithText(ListTile, 'Исключить'));
+      await tester.pumpAndSettle();
+      expect(chatActions, findsNothing);
+      final counter = unreadBadge('cobalt-white');
+      expect(tester.widget<ChatUnreadBadge>(counter).count, 2);
+      final badge = tester.widget<Container>(
+        find.descendant(of: counter, matching: find.byType(Container)),
+      );
+      expect(
+        (badge.decoration! as BoxDecoration).color,
+        const Color(0xFF70747B),
+      );
+      expect(
+        tester.widget<ChatUnreadBadge>(unreadBadge('kia-k5')).excluded,
+        isFalse,
+      );
+      const incoming = 'Машина рядом с метро «Чиланзар».';
+      expect(
+        tester.widget<Text>(find.text(incoming)).style?.color,
+        const Color(0xFF74777D),
+      );
+      await tester.tap(thread('cobalt-white'));
+      await tester.pumpAndSettle();
+      expect(composer, findsOneWidget);
+      expect(
+        tester.widget<Text>(find.text(incoming)).style?.color,
+        const Color(0xFF5B5E64),
+      );
+      expect(
+        tester
+            .widget<Text>(find.text('Мне удобно приехать утром.'))
+            .style
+            ?.color,
+        const Color(0xFF202A3C),
+      );
+      await goBack(tester);
+      expect(unreadBadge('cobalt-white'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('exclusion survives pinning and restart and can be undone', (
+    tester,
+  ) async {
+    await openChats(tester);
+    const id = 'cobalt-white';
+    await selectChatAction(tester, thread(id), 'Исключить');
+    await selectChatAction(tester, thread(id), 'Закрепить');
+    expect(tester.widget<ChatUnreadBadge>(pinnedBadge(id)).excluded, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await openChats(tester);
+    expect(tester.widget<ChatUnreadBadge>(pinnedBadge(id)).excluded, isTrue);
+    await selectChatAction(tester, pinnedThread(id), 'Вернуть');
+    final restored = tester.widget<ChatUnreadBadge>(pinnedBadge(id));
+    expect(restored.excluded, isFalse);
+    expect(restored.count, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await openChats(tester);
+    expect(tester.widget<ChatUnreadBadge>(pinnedBadge(id)).excluded, isFalse);
   });
 
   testWidgets('confirmed deletion clears a pinned chat and persists', (
@@ -403,10 +533,11 @@ void main() {
     expect(find.text('Удалить чат?'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, 'Отмена'));
     await tester.pumpAndSettle();
-    expect(thread('cobalt'), findsOneWidget);
+    expect(thread('cobalt'), findsNothing);
+    expect(pinnedThread('cobalt'), findsOneWidget);
     expect(pinnedBadge('cobalt'), findsOneWidget);
 
-    await selectChatAction(tester, thread('cobalt'), 'Удалить');
+    await selectChatAction(tester, pinnedThread('cobalt'), 'Удалить');
     await tester.tap(
       find.descendant(of: confirmation, matching: find.text('Удалить')),
     );
@@ -418,7 +549,7 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await openChats(tester);
-    expectThreads(tester, _threadIds.where((id) => id != 'cobalt'));
+    expectThreads(tester, _regularIds);
     expect(pinnedThread('cobalt'), findsNothing);
     expect(pinnedThread('headlight'), findsOneWidget);
   });
@@ -428,7 +559,7 @@ void main() {
   ) async {
     await openChats(tester);
     await selectFilter(tester, 'Автотранспорт');
-    expectThreads(tester, ['cobalt', 'cobalt-white', 'kia-k5', 'kia-black']);
+    expectThreads(tester, ['cobalt-white', 'kia-k5', 'kia-black']);
     expect(
       tester.getRect(filterMenu).top,
       greaterThan(tester.getRect(pinnedThread('cobalt')).bottom),
@@ -436,7 +567,6 @@ void main() {
 
     await selectFilter(tester, 'Запчасти');
     expectThreads(tester, [
-      'headlight',
       'oil-filter',
       'gentra-headlight',
       'wheels',
@@ -504,7 +634,7 @@ void main() {
     expect(lastRow.bottom, lessThanOrEqualTo(568));
     await tester.tap(filterOption('Все'));
     await tester.pumpAndSettle();
-    expectThreads(tester, _threadIds);
+    expectThreads(tester, _regularIds);
     expect(tester.takeException(), isNull);
   });
 
@@ -512,7 +642,7 @@ void main() {
     'sending updates the conversation and inbox without blank sends',
     (tester) async {
       await openChats(tester);
-      await tester.tap(thread('cobalt'));
+      await tester.tap(pinnedThread('cobalt'));
       await tester.pumpAndSettle();
       expect(tester.widget<IconButton>(send).onPressed, isNull);
 
@@ -532,10 +662,14 @@ void main() {
 
       await goBack(tester);
       expect(
-        find.descendant(of: thread('cobalt'), matching: find.text(message)),
+        find.descendant(
+          of: pinnedThread('cobalt'),
+          matching: find.text(message),
+        ),
         findsOneWidget,
       );
-      await tester.tap(thread('cobalt'));
+      expect(thread('cobalt'), findsNothing);
+      await tester.tap(pinnedThread('cobalt'));
       await tester.pumpAndSettle();
       expect(find.text(message), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -551,7 +685,7 @@ void main() {
       expect(find.text('Barchasi'), findsOneWidget);
       expect(
         find.descendant(
-          of: thread('headlight'),
+          of: pinnedThread('headlight'),
           matching: find.text('Gentra farasi'),
         ),
         findsOneWidget,
@@ -564,7 +698,7 @@ void main() {
       expect(find.text('All'), findsOneWidget);
       expect(
         find.descendant(
-          of: thread('headlight'),
+          of: pinnedThread('headlight'),
           matching: find.text('Gentra headlight'),
         ),
         findsOneWidget,
@@ -586,7 +720,7 @@ void main() {
   ) async {
     await openChats(tester, size: const Size(320, 568));
     expect(tester.takeException(), isNull);
-    await tester.tap(thread('cobalt'));
+    await tester.tap(pinnedThread('cobalt'));
     await tester.pumpAndSettle();
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     addTearDown(tester.view.resetViewInsets);

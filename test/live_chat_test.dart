@@ -93,6 +93,19 @@ Future<CommerceApi> chatTestApi(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('chat avatar is optional and resolves against the API origin', () {
+    final base = Uri.parse('https://market.example/api/v1/');
+    final data = chatTestThread();
+    expect(LiveChatThread.fromJson(data, base).otherUserAvatarUrl, isNull);
+    data['other_user'] = {'id': 12, 'avatar_url': '/avatars/seller.jpg'};
+    expect(
+      LiveChatThread.fromJson(data, base).otherUserAvatarUrl,
+      'https://market.example/avatars/seller.jpg',
+    );
+    data['other_user'] = {'id': 12, 'avatar_url': '  '};
+    expect(LiveChatThread.fromJson(data, base).otherUserAvatarUrl, isNull);
+  });
+
   test(
     'starts listing chat with actual seller and loads all inbox pages',
     () async {

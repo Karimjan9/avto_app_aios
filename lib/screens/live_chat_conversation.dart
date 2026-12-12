@@ -5,11 +5,22 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../chat/chat_attachment.dart';
 import '../commerce/chat_controller.dart';
+import '../widgets/chat_attachments.dart';
+import '../widgets/chat_bubble.dart';
 import '../commerce/chat_models.dart';
 import '../commerce/chat_text.dart';
 import '../marketplace_api.dart';
+import '../widgets/chat_message_style.dart';
+import '../widgets/chat_phone_button.dart';
+import '../widgets/chat_seller_button.dart';
 import '../widgets/glass_surface.dart';
+
+typedef OpenChatSeller = Future<void> Function(
+  BuildContext context,
+  Listing listing,
+);
 
 class LiveChatConversationPage extends StatefulWidget {
   const LiveChatConversationPage({
@@ -18,15 +29,19 @@ class LiveChatConversationPage extends StatefulWidget {
     required this.thread,
     required this.ensureAuthenticated,
     required this.onOpenListing,
+    this.onOpenSeller,
     this.pickImage,
+    this.pickFile,
   });
   final LiveChatController controller;
   final LiveChatThread thread;
   final Future<bool> Function() ensureAuthenticated;
   final ValueChanged<Listing> onOpenListing;
+  final OpenChatSeller? onOpenSeller;
 
   /// Optional picker injection for widget verification.
   final Future<XFile?> Function()? pickImage;
+  final Future<ChatAttachment?> Function(String type)? pickFile;
 
   @override
   State<LiveChatConversationPage> createState() =>
@@ -41,6 +56,7 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
   Timer? _timer;
   bool _resumed = true, _picking = false, _readPending = false;
   late final int? _ownerId;
+  late Future<String?> _phone;
   static const _lostPhotoKey = 'avto.chat.pending-photo-thread.v1';
 
   LiveChatController get _controller => widget.controller;
@@ -52,6 +68,7 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
   void initState() {
     super.initState();
     _ownerId = _controller.userId;
+    _phone = _controller.sellerPhone(_controller.currentThread(widget.thread));
     WidgetsBinding.instance.addObserver(this);
     _resumed =
         WidgetsBinding.instance.lifecycleState == null ||
@@ -63,17 +80,31 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
       _load();
       _recoverPhoto();
     });
-    _timer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (mounted && _resumed && (ModalRoute.of(context)?.isCurrent ?? true)) {
-        _load();
-      }
+    if (_resumed) _controller.watch(_syncVisible);
+    _timer = Timer.periodic(const Duration(seconds: 4), (timer) {
+      if (!_controller.connected || timer.tick % 8 == 0) _syncVisible();
     });
+  }
+
+  void _syncVisible() {
+    if (mounted && _resumed && (ModalRoute.of(context)?.isCurrent ?? true)) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
     if (_controller.userId != _ownerId) return;
     await _controller.loadMessages(_id);
     _scheduleRead();
+  }
+
+  void _refresh() {
+    setState(() {
+      _phone = _controller.sellerPhone(
+        _controller.currentThread(widget.thread),
+      );
+    });
+    _load();
   }
 
   void _scheduleRead() {
@@ -102,12 +133,18 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _resumed = state == AppLifecycleState.resumed;
+    if (_resumed) {
+      _controller.watch(_syncVisible);
+    } else {
+      _controller.unwatch(_syncVisible);
+    }
     if (_resumed && (ModalRoute.of(context)?.isCurrent ?? true)) _load();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _controller.unwatch(_syncVisible);
     _controller.removeListener(_scheduleRead);
     _scroll.removeListener(_scheduleRead);
     _scroll.dispose();
@@ -121,9 +158,13 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
       return;
     }
     final text = _input.text.trim();
-    if (text.isEmpty || text.runes.length > 5000) return;
+    if (text.isEmpty || text.runes.length > 4000) return;
     _input.clear();
     _controller.sendText(_id, text);
+    _scrollToBottom();
+  }
+
+  void _scrollToBottom() {
     if (_scroll.hasClients) {
       _scroll.animateTo(
         0,
@@ -189,78 +230,52 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
   }
 
   Future<void> _previewPhoto(XFile file) async {
-    if (await file.length() > 8 * 1024 * 1024) {
+    final revision = _controller.api.sessionRevision;
+    if (await file.length() > ChatAttachment.maxBytes) {
       throw const ChatPhotoException(true);
     }
     final bytes = await file.readAsBytes();
-    LiveChatController.validatePhoto(bytes);
-    if (!mounted) return;
-    final revision = _controller.api.sessionRevision;
-    FocusScope.of(context).unfocus();
-    final send = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: const Color(0xFFF0F2F6),
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                ChatText.attach.of(context),
-                style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 14),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * .45,
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: Image.memory(
-                    bytes,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) =>
-                        const Icon(Icons.broken_image_outlined, size: 56),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: Text(ChatText.cancel.of(context)),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF424A55),
-                      ),
-                      key: const ValueKey('live-photo-confirm'),
-                      onPressed: () => Navigator.pop(context, true),
-                      child: Text(ChatText.send.of(context)),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
+    final ext = LiveChatController.validatePhoto(bytes);
+    await _confirmAttachment(
+      ChatAttachment.local('photo', 'photo.$ext', bytes),
+      revision,
     );
-    if (send == true &&
-        mounted &&
-        revision == _controller.api.sessionRevision) {
-      await _controller.sendPhoto(_id, bytes);
+  }
+
+  Future<void> _attach(String type) async {
+    if (_picking ||
+        !_controller.isAuthenticated ||
+        _controller.userId != _ownerId) {
+      return;
     }
+    if (type == 'photo') return _pickPhoto();
+    if (type == 'listing') {
+      _scrollToBottom();
+      return _controller.shareListing(_id);
+    }
+    setState(() => _picking = true);
+    final revision = _controller.api.sessionRevision;
+    try {
+      final file = await (widget.pickFile ?? pickChatFile)(type);
+      if (file != null) await _confirmAttachment(file, revision);
+    } catch (error) {
+      if (mounted) showChatFileError(context, error);
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _confirmAttachment(ChatAttachment file, int revision) async {
+    if (!mounted || revision != _controller.api.sessionRevision) return;
+    final send = await confirmChatFile(context, file);
+    if (!send ||
+        !mounted ||
+        revision != _controller.api.sessionRevision ||
+        _controller.userId != _ownerId) {
+      return;
+    }
+    _scrollToBottom();
+    await _controller.sendAttachment(_id, file);
   }
 
   @override
@@ -276,15 +291,38 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
         appBar: AppBar(
           backgroundColor: const Color(0xFFF3F4F8),
           surfaceTintColor: Colors.transparent,
-          title: Text(
-            authorized ? thread.otherUserName : ChatText.title.of(context),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          titleSpacing: 0,
+          title: Row(
+            children: [
+              if (authorized) ...[
+                FutureBuilder<String?>(
+                  future: _phone,
+                  builder: (context, snapshot) => ChatPhoneButton(
+                    phone: snapshot.connectionState == ConnectionState.done
+                        ? snapshot.data
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  authorized
+                      ? thread.otherUserName
+                      : ChatText.title.of(context),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ),
           actions: [
             IconButton(
-              onPressed: state.loading || state.refreshing ? null : _load,
+              onPressed: state.loading || state.refreshing ? null : _refresh,
               tooltip: ChatText.refresh.of(context),
               icon: const Icon(Icons.refresh_rounded),
             ),
@@ -323,6 +361,12 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
                         child: LiveChatListingCard(
                           listing: thread.listing!,
                           onTap: () => widget.onOpenListing(thread.listing!),
+                          onOpenSeller: widget.onOpenSeller == null
+                              ? null
+                              : () => widget.onOpenSeller!(
+                                  context,
+                                  thread.listing!,
+                                ),
                         ),
                       ),
                     if (state.error != null)
@@ -385,6 +429,7 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
                                       'pending-${pending.requestId}',
                                     ),
                                     pending: pending,
+                                    avatarUrl: _controller.api.userAvatarUrl,
                                     listing: thread.listing,
                                     onRetry: () =>
                                         _controller.retry(_id, pending),
@@ -395,8 +440,14 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
                                   _MessageBubble(
                                     key: ValueKey('live-message-${message.id}'),
                                     message: message,
+                                    thread: thread,
+                                    seen:
+                                        message.id <=
+                                            thread.otherLastReadMessageId ||
+                                        message.id <= state.peerReadThrough,
                                     outgoing:
                                         message.senderId == _controller.userId,
+                                    excluded: _controller.isExcluded(_id),
                                     controller: _controller,
                                     onOpenListing: widget.onOpenListing,
                                     listing: message.listing ?? thread.listing,
@@ -430,31 +481,10 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
-                              PopupMenuButton<String>(
-                                tooltip: ChatText.attach.of(context),
+                              ChatAttachmentButton(
                                 enabled: !_picking,
-                                icon: const Icon(
-                                  Icons.add_rounded,
-                                  color: Color(0xFF4B535D),
-                                ),
-                                onSelected: (value) {
-                                  if (value == 'photo') {
-                                    _pickPhoto();
-                                  } else {
-                                    _controller.shareListing(_id);
-                                  }
-                                },
-                                itemBuilder: (_) => [
-                                  PopupMenuItem(
-                                    value: 'photo',
-                                    child: Text(ChatText.photo.of(context)),
-                                  ),
-                                  if (thread.listing != null)
-                                    PopupMenuItem(
-                                      value: 'listing',
-                                      child: Text(ChatText.share.of(context)),
-                                    ),
-                                ],
+                                shareListing: thread.listing != null,
+                                onSelected: _attach,
                               ),
                               Expanded(
                                 child: TextField(
@@ -462,7 +492,7 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
                                   controller: _input,
                                   minLines: 1,
                                   maxLines: 4,
-                                  maxLength: 5000,
+                                  maxLength: 4000,
                                   cursorColor: const Color(0xFF424A55),
                                   textCapitalization:
                                       TextCapitalization.sentences,
@@ -487,7 +517,7 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
                                   tooltip: ChatText.send.of(context),
                                   onPressed:
                                       value.text.trim().isEmpty ||
-                                          value.text.runes.length > 5000
+                                          value.text.runes.length > 4000
                                       ? null
                                       : _send,
                                   icon: const Icon(Icons.arrow_upward_rounded),
@@ -514,9 +544,15 @@ class _LiveChatConversationPageState extends State<LiveChatConversationPage>
 }
 
 class LiveChatListingCard extends StatelessWidget {
-  const LiveChatListingCard({super.key, required this.listing, this.onTap});
+  const LiveChatListingCard({
+    super.key,
+    required this.listing,
+    this.onTap,
+    this.onOpenSeller,
+  });
   final Listing listing;
   final VoidCallback? onTap;
+  final Future<void> Function()? onOpenSeller;
 
   @override
   Widget build(BuildContext context) => GlassSurface(
@@ -576,7 +612,10 @@ class LiveChatListingCard extends StatelessWidget {
                 ],
               ),
             ),
-            if (onTap != null)
+            if (onOpenSeller != null) ...[
+              const SizedBox(width: 6),
+              ChatSellerButton(onOpen: onOpenSeller!),
+            ] else if (onTap != null)
               const Icon(
                 Icons.chevron_right_rounded,
                 color: Color(0xFF6D7480),
@@ -593,13 +632,19 @@ class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     super.key,
     required this.message,
+    required this.thread,
     required this.outgoing,
+    required this.excluded,
+    required this.seen,
     required this.controller,
     required this.onOpenListing,
     this.listing,
   });
   final LiveChatMessage message;
+  final LiveChatThread thread;
   final bool outgoing;
+  final bool excluded;
+  final bool seen;
   final LiveChatController controller;
   final Listing? listing;
   final ValueChanged<Listing> onOpenListing;
@@ -607,10 +652,21 @@ class _MessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final time = message.createdAt?.toLocal();
-    return _Bubble(
+    final dimmed = excluded && !outgoing;
+    final file = message.attachment;
+    return ChatBubble(
       outgoing: outgoing,
+      excluded: excluded,
+      sender: thread.otherUserName,
+      avatarUrl: outgoing
+          ? controller.api.userAvatarUrl
+          : thread.otherUserAvatarUrl,
+      seen: seen,
+      time: time == null
+          ? null
+          : '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (message.type == 'listing' && listing != null)
             LiveChatListingCard(
@@ -619,22 +675,20 @@ class _MessageBubble extends StatelessWidget {
             )
           else if (message.type == 'photo' && message.photoPath != null)
             _PrivatePhoto(controller: controller, message: message)
+          else if (file != null)
+            ChatFileTile(
+              file: file,
+              loadBytes: () => controller.downloadAttachment(file),
+            )
           else if (message.type == 'listing')
             Text(ChatText.listing.of(context)),
-          if (message.text.isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: SelectableText(
-                message.text,
-                style: const TextStyle(fontSize: 15, height: 1.35),
-              ),
-            ),
-          if (time != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
-                style: const TextStyle(fontSize: 10, color: Color(0xFF777E88)),
+          if (file == null && message.text.isNotEmpty)
+            SelectableText(
+              message.text,
+              style: TextStyle(
+                fontSize: 15,
+                height: 1.35,
+                color: dimmed ? excludedMessageColor : const Color(0xFF202A3C),
               ),
             ),
         ],
@@ -647,21 +701,25 @@ class _PendingBubble extends StatelessWidget {
   const _PendingBubble({
     super.key,
     required this.pending,
+    required this.avatarUrl,
     this.listing,
     required this.onRetry,
     required this.onDiscard,
   });
   final PendingChatMessage pending;
+  final String? avatarUrl;
   final Listing? listing;
   final VoidCallback onRetry, onDiscard;
 
   @override
-  Widget build(BuildContext context) => _Bubble(
+  Widget build(BuildContext context) => ChatBubble(
     outgoing: true,
+    sender: ChatText.you.of(context),
+    avatarUrl: avatarUrl,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (pending.bytes != null)
+        if (pending.type == 'photo' && pending.bytes != null)
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: Image.memory(
@@ -671,6 +729,15 @@ class _PendingBubble extends StatelessWidget {
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => const Icon(Icons.image_outlined),
             ),
+          )
+        else if (pending.bytes != null)
+          ChatFileTile(
+            file: ChatAttachment.local(
+              pending.type,
+              pending.fileName!,
+              pending.bytes!,
+            ),
+            allowSave: false,
           )
         else if (pending.type == 'listing' && listing != null)
           LiveChatListingCard(listing: listing!)
@@ -698,29 +765,6 @@ class _PendingBubble extends StatelessWidget {
             ],
           ),
       ],
-    ),
-  );
-}
-
-class _Bubble extends StatelessWidget {
-  const _Bubble({required this.outgoing, required this.child});
-  final bool outgoing;
-  final Widget child;
-  @override
-  Widget build(BuildContext context) => Align(
-    alignment: outgoing ? Alignment.centerRight : Alignment.centerLeft,
-    child: Container(
-      width: MediaQuery.sizeOf(context).width * .8,
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.all(11),
-      decoration: BoxDecoration(
-        color: outgoing
-            ? const Color(0xFFDDE2EA)
-            : Colors.white.withValues(alpha: .85),
-        border: Border.all(color: Colors.white.withValues(alpha: .9)),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: child,
     ),
   );
 }

@@ -5,6 +5,7 @@ import 'package:avto_market/commerce/chat_models.dart';
 import 'package:avto_market/commerce/commerce_api.dart';
 import 'package:avto_market/screens/live_chat_conversation.dart';
 import 'package:avto_market/screens/live_chat_section.dart';
+import 'package:avto_market/widgets/chat_unread_badge.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,7 +34,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetViewInsets);
-      var sends = 0, opened = 0;
+      var sends = 0, opened = 0, sellerOpens = 0;
       final ids = <String>[];
       final api = await chatTestApi((request) async {
         if (request.method == 'POST') {
@@ -72,12 +73,21 @@ void main() {
               opened++;
               expect(listing.id, 42);
             },
+            onOpenSeller: (context, listing) async {
+              sellerOpens++;
+              expect(listing.id, 42);
+            },
           ),
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More listings from this seller'));
+      await tester.pumpAndSettle();
+      expect(sellerOpens, 1);
+      expect(opened, 0);
       await tester.tap(find.text('Cobalt headlight').first);
       expect(opened, 1);
+      expect(sellerOpens, 1);
       tester.view.viewInsets = const FakeViewPadding(bottom: 230);
       await tester.pump();
       await tester.enterText(
@@ -160,6 +170,69 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('excluded live chats stay grey across new incoming messages', (
+    tester,
+  ) async {
+    var text = 'Incoming message';
+    final api = await chatTestApi((request) async {
+      if (request.url.path.endsWith('/stream')) return chatJson({}, 503);
+      return chatJson({
+        'data': [
+          {
+            ...chatTestThread(),
+            'last_message': {
+              ...chatTestMessage(2, text: text),
+              'sender_id': 12,
+            },
+          },
+        ],
+      });
+    });
+    final controller = LiveChatController(api: api);
+    addTearDown(api.dispose);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LiveChatsSection(
+            controller: controller,
+            ensureAuthenticated: () async => true,
+            onOpenListing: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final tile = find.byKey(const ValueKey('live-thread-7'));
+    await tester.longPress(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exclude'));
+    await tester.pumpAndSettle();
+    expect(controller.isExcluded(7), isTrue);
+    expect(controller.totalUnread, 3);
+    text = 'New incoming message';
+    await controller.loadInbox();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.text(text)).style?.color,
+      const Color(0xFF74777D),
+    );
+    expect(
+      tester.widget<ChatUnreadBadge>(find.byType(ChatUnreadBadge)).excluded,
+      isTrue,
+    );
+    await tester.longPress(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restore'));
+    await tester.pumpAndSettle();
+    expect(controller.isExcluded(7), isFalse);
+    expect(
+      tester.widget<Text>(find.text(text)).style?.color,
+      const Color(0xFF626973),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'signed-out inbox requests login and contains no fabricated conversations',

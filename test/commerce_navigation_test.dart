@@ -130,7 +130,7 @@ void main() {
 
     await tester.tap(find.widgetWithText(TextButton, 'Chats'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('chat-cobalt')));
+    await tester.tap(find.byKey(const ValueKey('pinned-chat-cobalt')));
     await tester.pumpAndSettle();
     expect(find.byType(ChatConversationPage), findsOneWidget);
     expect(find.byType(CommerceLoginPage), findsNothing);

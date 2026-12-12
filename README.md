@@ -148,9 +148,11 @@ ilovaning o'zida: har safar katalog so'rovi kerak emas. Savatning ketma-ket
 o'zgarishlari 200 ms davomida birlashtiriladi; fon holatiga o'tishda va
 controller yopilishida yozuv darhol boshlanadi. Preferences operatsion tizim
 tomonidan asinxron yoziladi; majburan o'chirishda eng so'nggi o'zgarishning
-saqlanishi kafolatlanmaydi. Lokal namuna chat/savat faqat
-`showLiveListings: false` dizayn rejimida ishlatiladi. Asosiy ilovada chat,
-savat, akkaunt va buyurtmalar haqiqiy API orqali ishlaydi.
+saqlanishi kafolatlanmaydi. `showLiveListings: false` dizayn rejimida chat va
+savat namuna ma'lumotlari bilan ishlaydi. Oddiy debug va release versiyalarida
+chat, savat, akkaunt va buyurtmalar haqiqiy API orqali ishlaydi. Chat dizaynini
+namunalar bilan ko'rish uchun `flutter run --dart-define=CHAT_PREVIEW=true`
+buyrug'idan foydalaning.
 
 Backend hozir auksion, yengil/yuk transport turi va qismlarga avtomobil
 marka/model filtrini qo'llamaydi. Ular tanlansa tushuntirish ko'rsatiladi,
@@ -172,12 +174,27 @@ so'rovlarni birlashtirish, limitlar, qidiruv poygasi va lokal yozuvlarni tekshir
 ## Sotuvchi bilan chat va buyurtmalar
 
 E'lon tafsilotidagi «Написать продавцу» kirishni so'raydi va aynan shu e'lon
-sotuvchisi bilan suhbat ochadi. Sotuvchi ID'sini server e'londan oladi. Matn,
-e'lon kartochkasi, galereyadan JPEG/PNG/WebP foto (8 MiB gacha)
-yuboriladi. Foto yuborilishidan oldin ko'rib tasdiqlanadi. Chat va rasmlar faqat
-ikki ishtirokchiga ochiq; shaxsiy rasmlar public storage orqali tarqatilmaydi.
+sotuvchisi bilan suhbat ochadi. Sotuvchi ID'sini server e'londan oladi.
+Xabarda muallifning ismi va mavjud bo'lsa profil rasmi ko'rinadi. Server xabarni
+qabul qilganda bitta belgi chiqadi. Suhbatdoshning `other_last_read_message_id`
+qiymati shu xabar ID'siga yetganda ikkita belgi chiqadi.
+
+Qog'oz qisqichi orqali e'lon kartochkasi, foto (JPEG, PNG, WebP), video
+(MP4, M4V, MOV, WebM), audio (MP3, M4A, AAC, WAV, OGG, Opus, FLAC) va
+hujjatlar (PDF, TXT, CSV, ZIP, Word, Excel, PowerPoint) yuboriladi.
+Fayl hajmi 8 MiB gacha. Foydalanuvchi yuborishni oldindan tasdiqlaydi.
+Audio chatda tinglanadi. Video, audio va hujjatlarni saqlash mumkin.
+Server fayllarni yopiq saqlaydi va faqat shu suhbat qatnashchilariga beradi.
 Ochiq suhbat va chat ro'yxati ekran faol bo'lganda yangilanadi. Xato bilan
 yuborilmagan xabar qayta urinish uchun o'z UUID'sini saqlaydi.
+
+Web, Android va iOS bitta API bilan ishlaydi. Har bir mobil login o'z tokenini
+oladi. Qurilmadan chiqish faqat shu tokenni bekor qiladi. Ro'yxat va suhbat
+bitta SSE ulanishidan foydalanadi. `me/conversations/stream` yangilanish haqida
+xabar berganda, ilova `after_id` orqali yangi xabarlarni sahifalab oladi.
+Oqim uzilsa, faol ekranlar har 4 soniyada tekshiradi va ulanish avtomatik
+tiklanadi. Oqim ishlayotganda har 32 soniyada qo'shimcha tekshiruv bor.
+Fon holatida oqim yopiladi. Ekran qayta ochilganda xabarlar yangilanadi.
 
 Zapchast savati e'lonning o'z narxi, qoldig'i va sotuvchisini ishlatadi.
 Buyurtma sotuvchi/filial/valyuta bo'yicha alohida tuziladi. Rasmiylashtirishdan
@@ -202,11 +219,13 @@ uning papkasida migratsiyani bajaring:
 php artisan migrate --force
 ```
 
-Yangi migratsiya: `2026_12_01_120000_create_marketplace_conversations.php`.
+Chat uchun `2026_12_01_120000_create_marketplace_conversations.php`,
+`2026_12_12_120000_index_chat_delivery.php` va profil rasmi uchun
+`2026_12_12_130000_add_user_avatar_url.php` migratsiyalari kerak.
 Serverning private storage papkasi yozish uchun ochiq bo'lishi kerak. Upload
 uchun PHP `upload_max_filesize` kamida `8M`, `post_max_size` va proksi body limiti
-esa multipart qo'shimchalarini ham sig'dirishi kerak. Bu o'zgarish lokal kod va
-testlarga tatbiq etilgan; production serverga avtomatik deploy qilinmaydi.
+esa multipart qo'shimchalarini ham sig'dirishi kerak. Serverdagi SSE xizmati
+va Nginx sozlamalari `platform/deploy/README.md` faylida berilgan.
 
 Android backup o'chirilgan; iOS uchun keychain entitlement hamda foto
 ruxsati matnlari qo'shilgan. Galereya/ruxsatlar va iOS signing yakuniy qurilmada ham
@@ -214,10 +233,11 @@ tekshiriladi. Paket yo'riqnomalari:
 [flutter_secure_storage](https://pub.dev/packages/flutter_secure_storage),
 [image_picker](https://pub.dev/packages/image_picker).
 
-`commerce_api_test`, `commerce_navigation_test`, `live_chat_test`,
-`live_chat_widget_test` va live-order testlari login/session almashishi,
-sotuvchiga ulash, foto yuborish, takroriy so'rovlar va checkout holatlarini
-sun'iy server javoblari bilan tekshiradi; ular haqiqiy buyurtma yoki xabar yaratmaydi.
+`commerce_api_test`, `commerce_navigation_test`, `chat_sync_test`, `live_chat_test`,
+`live_chat_widget_test`, `chat_media_test` va live-order testlari sessiya almashishi,
+sotuvchiga ulash, fayl yuborish va olish, o'qilganlik belgisi, takroriy so'rovlar
+va checkout holatlarini sun'iy server javoblari bilan tekshiradi.
+Testlar haqiqiy buyurtma yoki xabar yaratmaydi.
 
 ## Profil, sevimlilar va sotuvchi sahifasi
 

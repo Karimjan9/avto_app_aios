@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:avto_market/commerce/commerce_api.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -125,7 +126,7 @@ void main() {
           expect(jsonDecode(request.body), {
             'email': 'buyer1@example.test',
             'password': 'private-password',
-            'device_name': 'Avto mobile',
+            'device_name': 'Avto ${defaultTargetPlatform.name}',
           });
           return _loginResponse();
         }

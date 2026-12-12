@@ -1,14 +1,17 @@
 import 'dart:typed_data';
 
+import '../chat/chat_attachment.dart';
 import '../marketplace_api.dart';
 
-Listing? chatListing(Object? value, Uri baseUri) {
+Listing? chatListing(Object? value, Uri baseUri, {Object? seller}) {
   if (value is! Map) return null;
   final data = Map<String, dynamic>.from(value);
   if (data['id'] == null || data['title'] == null || data['price'] == null) {
     return null;
   }
   data['currency'] ??= 'UZS';
+  // The conversation supplies the original seller separately from its snapshot.
+  if (seller is Map && seller['id'] is int) data['seller'] = seller;
   if (data['images'] == null && data['image_url'] is String) {
     data['images'] = [
       {'url': data['image_url']},
@@ -25,6 +28,7 @@ class LiveChatMessage {
     required this.text,
     this.createdAt,
     this.photoPath,
+    this.attachment,
     this.listing,
     this.requestId,
   });
@@ -37,6 +41,10 @@ class LiveChatMessage {
         text: json['text'] as String? ?? '',
         createdAt: DateTime.tryParse(json['created_at']?.toString() ?? ''),
         photoPath: json['photo_url'] as String?,
+        attachment: ChatAttachment.fromJson(
+          json['type'] as String? ?? '',
+          json['attachment'],
+        ),
         listing: chatListing(json['listing'], baseUri),
         requestId: json['client_request_id'] as String?,
       );
@@ -45,6 +53,7 @@ class LiveChatMessage {
   final String type, text;
   final DateTime? createdAt;
   final String? photoPath, requestId;
+  final ChatAttachment? attachment;
   final Listing? listing;
 }
 
@@ -53,6 +62,7 @@ class LiveChatThread {
     required this.id,
     required this.otherUserId,
     required this.otherUserName,
+    this.otherUserAvatarUrl,
     this.listing,
     this.unreadCount = 0,
     this.lastReadMessageId = 0,
@@ -62,11 +72,18 @@ class LiveChatThread {
 
   factory LiveChatThread.fromJson(Map<String, dynamic> json, Uri baseUri) {
     final other = json['other_user'] as Map? ?? const {};
+    final avatar = other['avatar_url'];
+    final avatarUri = avatar is String && avatar.trim().isNotEmpty
+        ? Uri.tryParse(avatar.trim())
+        : null;
     return LiveChatThread(
       id: (json['id'] as num).toInt(),
       otherUserId: (other['id'] as num?)?.toInt() ?? 0,
       otherUserName: other['name'] as String? ?? '',
-      listing: chatListing(json['listing'], baseUri),
+      otherUserAvatarUrl: avatarUri == null
+          ? null
+          : baseUri.resolveUri(avatarUri).toString(),
+      listing: chatListing(json['listing'], baseUri, seller: json['seller']),
       unreadCount: (json['unread_count'] as num?)?.toInt() ?? 0,
       lastReadMessageId: (json['last_read_message_id'] as num?)?.toInt() ?? 0,
       otherLastReadMessageId:
@@ -83,8 +100,23 @@ class LiveChatThread {
   final int id, otherUserId, unreadCount;
   final int lastReadMessageId, otherLastReadMessageId;
   final String otherUserName;
+  final String? otherUserAvatarUrl;
   final Listing? listing;
   final LiveChatMessage? lastMessage;
+
+  LiveChatThread withReceipts(int mine, int peer) => LiveChatThread(
+    id: id,
+    otherUserId: otherUserId,
+    otherUserName: otherUserName,
+    otherUserAvatarUrl: otherUserAvatarUrl,
+    listing: listing,
+    lastMessage: lastMessage,
+    lastReadMessageId: mine > lastReadMessageId ? mine : lastReadMessageId,
+    otherLastReadMessageId: peer > otherLastReadMessageId
+        ? peer
+        : otherLastReadMessageId,
+    unreadCount: mine >= (lastMessage?.id ?? 1 << 62) ? 0 : unreadCount,
+  );
 }
 
 enum ChatDelivery { sending, failed }
@@ -113,6 +145,8 @@ class LiveConversationState {
   bool loaded = false, hasEarlier = false;
   Object? error;
   int readThrough = 0;
+  int peerReadThrough = 0;
+  bool reading = false, refreshQueued = false;
 
   /// Advances only from a fetched batch, never from an outgoing send response.
   int? syncCursor;

@@ -130,7 +130,7 @@ void main() {
 
     await tester.tap(find.widgetWithText(TextButton, 'Чаты'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('chat-cobalt')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pinned-chat-cobalt')), findsOneWidget);
     expectNavigationIcon(tester, 'Главная', selected: false);
     expectNavigationIcon(tester, 'Чаты', selected: true);
 

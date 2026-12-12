@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/app_language.dart';
 import '../l10n/app_strings.dart';
 import 'chat_data.dart';
+import 'chat_attachment.dart';
 
 /// Local inbox state. The sample conversations can later be supplied by an API.
 class ChatInboxController extends ChangeNotifier {
@@ -23,6 +24,7 @@ class ChatInboxController extends ChangeNotifier {
       if (thread.initiallyPinned) thread.id,
   ];
   final _deletedSampleIds = <String>{};
+  final _excludedIds = <String>{};
   Future<void>? _loading;
   Future<void> _writes = Future.value();
   bool _disposed = false;
@@ -30,6 +32,9 @@ class ChatInboxController extends ChangeNotifier {
 
   List<ChatThread> get threads => List.unmodifiable(_threads);
   bool isPinned(ChatThread thread) => _pinnedIds.contains(thread.id);
+  bool isExcluded(ChatThread thread) => _excludedIds.contains(thread.id);
+  bool isPreviewExcluded(ChatThread thread) =>
+      isExcluded(thread) && _messages[thread.id]?.lastOrNull?.outgoing == false;
 
   Iterable<ChatThread> get pinnedThreads {
     final byId = {for (final thread in _threads) thread.id: thread};
@@ -53,6 +58,8 @@ class ChatInboxController extends ChangeNotifier {
         ..clear()
         ..addAll(pins.toSet());
       _deletedSampleIds.addAll(deleted);
+      final excluded = state?['excluded'];
+      if (excluded is List) _excludedIds.addAll(excluded.whereType<String>());
       for (final thread in sampleChatThreads) {
         if (_deletedSampleIds.contains(thread.id)) _removeThread(thread);
       }
@@ -72,6 +79,12 @@ class ChatInboxController extends ChangeNotifier {
         return _pinnedIds.remove(thread.id);
       });
 
+  Future<void> setExcluded(ChatThread thread, bool excluded) => _editThread(
+    thread,
+    () =>
+        excluded ? _excludedIds.add(thread.id) : _excludedIds.remove(thread.id),
+  );
+
   Future<void> deleteThread(ChatThread thread) => _editThread(thread, () {
     if (sampleChatThreads.any((sample) => sample.id == thread.id)) {
       _deletedSampleIds.add(thread.id);
@@ -84,6 +97,7 @@ class ChatInboxController extends ChangeNotifier {
     _threads.remove(thread);
     _messages.remove(thread.id);
     _pinnedIds.remove(thread.id);
+    _excludedIds.remove(thread.id);
     _updated.remove(thread.id);
   }
 
@@ -97,6 +111,7 @@ class ChatInboxController extends ChangeNotifier {
           _storageKey,
           jsonEncode({
             'pinned': _pinnedIds,
+            'excluded': _excludedIds.toList(),
             'deleted': _deletedSampleIds.toList(),
           }),
         );
@@ -120,34 +135,28 @@ class ChatInboxController extends ChangeNotifier {
   }
 
   /// Open the listing's own conversation, preserving its actual seller.
-  Future<ChatThread> listingThread({
-    required String id,
-    required AppText title,
-    required ChatListingCategory category,
-    required String productImage,
-    required String avatarImage,
-    required String sellerName,
-    required int price,
-  }) async {
+  Future<ChatThread> listingThread(ChatThread listing) async {
     await load();
     for (final thread in _threads) {
-      if (thread.id == id) return thread;
+      if (thread.id == listing.id) return thread;
     }
     final thread = ChatThread(
-      id: id,
-      title: title,
-      category: category,
+      id: listing.id,
+      title: listing.title,
+      category: listing.category,
       preview: AppText.cartStartConversation,
-      productImage: productImage,
-      avatarImage: avatarImage,
-      sellerName: sellerName,
-      price: price,
+      productImage: listing.productImage,
+      avatarImage: listing.avatarImage,
+      sellerId: listing.sellerId,
+      sellerName: listing.sellerName,
+      sellerPhone: listing.sellerPhone,
+      price: listing.price,
       time: '',
       side: ChatSide.purchase,
       messages: const [],
     );
     _threads.insert(0, thread);
-    _messages[id] = [];
+    _messages[thread.id] = [];
     if (!_disposed) notifyListeners();
     return thread;
   }
@@ -164,7 +173,7 @@ class ChatInboxController extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool send(ChatThread thread, String value) {
+  bool send(ChatThread thread, String value, {ChatAttachment? attachment}) {
     final text = value.trim();
     if (text.isEmpty) return false;
     final now = DateTime.now();
@@ -173,6 +182,7 @@ class ChatInboxController extends ChangeNotifier {
         id: '${thread.id}-local-${_sequence++}',
         text: text,
         outgoing: true,
+        attachment: attachment,
         time:
             '${now.hour.toString().padLeft(2, '0')}:'
             '${now.minute.toString().padLeft(2, '0')}',

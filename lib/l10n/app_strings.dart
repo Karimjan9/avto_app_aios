@@ -291,8 +291,8 @@ enum AppText {
     'The chat and its messages will be deleted.',
   ),
   cancelChatAction('Bekor qilish', 'Отмена', 'Cancel'),
-  chatDetails('Batafsil', 'Подробности', 'Details'),
-  openChat('Chatni ochish', 'Открыть чат', 'Open chat'),
+  excludeChat('Istisno qilish', 'Исключить', 'Exclude'),
+  restoreChat('Qaytarish', 'Вернуть', 'Restore'),
   pinChatHint(
     'Mahkamlash uchun chatni bosib turing.',
     'Чтобы закрепить чат, нажмите и удерживайте его.',
@@ -312,7 +312,6 @@ enum AppText {
     'Try another search or filter',
   ),
   back('Orqaga', 'Назад', 'Back'),
-  messages('Xabarlar', 'Сообщения', 'Messages'),
   product('Mahsulot', 'Товар', 'Item'),
   cobaltTitle('Chevrolet Cobalt', 'Chevrolet Cobalt', 'Chevrolet Cobalt'),
   headlightTitle('Gentra farasi', 'Фара Gentra', 'Gentra headlight'),

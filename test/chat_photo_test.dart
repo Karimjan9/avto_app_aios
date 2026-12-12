@@ -13,6 +13,57 @@ class CountingAssetBundle extends CachingAssetBundle {
 }
 
 void main() {
+  testWidgets('listing avatar is 25% larger and covers the old portrait', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: ChatThumbnail(
+            width: 259,
+            height: 160,
+            avatarImage: 'assets/images/chats/aziz.jpg',
+            child: ColoredBox(color: Color(0xFFFFFFFF)),
+          ),
+        ),
+      ),
+    );
+    final thumbnail = tester.getRect(find.byType(ChatThumbnail));
+    final avatar = tester.getRect(find.byType(ChatAvatar));
+    expect(avatar.size, const Size.square(85));
+    final oldCenter = thumbnail.topLeft + const Offset(226, 128);
+    expect(
+      (oldCenter - avatar.center).distance + 34,
+      lessThan(avatar.width / 2),
+    );
+    expect(
+      tester.widget<ChatPhoto>(find.byType(ChatPhoto)).source,
+      'assets/images/chats/aziz.jpg',
+    );
+  });
+
+  testWidgets('missing and invalid avatars use a bundled circular silhouette', (
+    tester,
+  ) async {
+    for (final source in [null, '  ', 'assets/images/chats/unknown.jpg']) {
+      await tester.pumpWidget(
+        Center(child: ChatAvatar(size: 36, source: source)),
+      );
+      expect(find.byType(ChatPhoto), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(ClipOval),
+          matching: find.image(const AssetImage(ChatAvatar.defaultAsset)),
+        ),
+        findsOneWidget,
+      );
+    }
+    final bytes = await rootBundle.load(ChatAvatar.defaultAsset);
+    expect(bytes.lengthInBytes, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'atlas decoding is shared and live references detach on unmount',
     (tester) async {

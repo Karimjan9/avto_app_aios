@@ -5,13 +5,18 @@ import 'package:material_ui/material_ui.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_data.dart';
 import '../l10n/app_strings.dart';
+import '../widgets/chat_message_style.dart';
 import '../widgets/chat_photo.dart';
 import '../widgets/chat_unread_badge.dart';
 
 enum ChatAction {
   pin(Icons.push_pin_outlined, Color(0xFFAD650A), Color(0xFFFCEDDA)),
   delete(Icons.delete_outline_rounded, Color(0xFFA50814), Color(0xFFFBE2E5)),
-  details(Icons.info_outline_rounded, Color(0xFF174EAE), Color(0xFFDFEAFF));
+  exclude(
+    Icons.remove_circle_outline_rounded,
+    Color(0xFF59616F),
+    Color(0xFFE6E9EF),
+  );
 
   const ChatAction(this.icon, this.iconColor, this.iconBackground);
 
@@ -19,11 +24,12 @@ enum ChatAction {
   final Color iconColor;
   final Color iconBackground;
 
-  AppText label({required bool pinned}) => switch (this) {
-    pin => pinned ? AppText.unpinChat : AppText.pinChat,
-    delete => AppText.deleteChat,
-    details => AppText.chatDetails,
-  };
+  AppText label({required bool pinned, required bool excluded}) =>
+      switch (this) {
+        pin => pinned ? AppText.unpinChat : AppText.pinChat,
+        delete => AppText.deleteChat,
+        exclude => excluded ? AppText.restoreChat : AppText.excludeChat,
+      };
 }
 
 Future<ChatAction?> showChatActions(
@@ -77,7 +83,10 @@ Future<ChatAction?> showChatActions(
                         constraints: BoxConstraints(
                           maxHeight: bounds.maxHeight,
                         ),
-                        child: _ChatActionsMenu(pinned: pinned),
+                        child: _ChatActionsMenu(
+                          pinned: pinned,
+                          excluded: controller.isExcluded(thread),
+                        ),
                       ),
                     ],
                   ),
@@ -93,10 +102,32 @@ Future<ChatAction?> showChatActions(
 
 final _inboxBlur = ImageFilter.blur(sigmaX: 4, sigmaY: 4);
 
+Future<ChatAction?> showLiveChatActions(
+  BuildContext context, {
+  required bool excluded,
+}) => showModalBottomSheet<ChatAction>(
+  context: context,
+  useSafeArea: true,
+  backgroundColor: Colors.transparent,
+  builder: (_) => SafeArea(
+    minimum: const EdgeInsets.all(12),
+    child: _ChatActionsMenu(
+      excluded: excluded,
+      actions: const [ChatAction.exclude],
+    ),
+  ),
+);
+
 class _ChatActionsMenu extends StatelessWidget {
-  const _ChatActionsMenu({required this.pinned});
+  const _ChatActionsMenu({
+    this.pinned = false,
+    required this.excluded,
+    this.actions = ChatAction.values,
+  });
 
   final bool pinned;
+  final bool excluded;
+  final List<ChatAction> actions;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -122,8 +153,8 @@ class _ChatActionsMenu extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          for (final action in ChatAction.values) ...[
-            if (action != ChatAction.pin)
+          for (final action in actions) ...[
+            if (action != actions.first)
               const Divider(height: 1, color: Color(0xFFDFE3EC)),
             ListTile(
               minTileHeight: 60,
@@ -135,23 +166,21 @@ class _ChatActionsMenu extends StatelessWidget {
                 radius: 20,
                 backgroundColor: action.iconBackground,
                 foregroundColor: action.iconColor,
-                child: Icon(
-                  action == ChatAction.pin && pinned
-                      ? Icons.push_pin_rounded
-                      : action.icon,
-                  size: 23,
-                ),
+                child: Icon(switch (action) {
+                  ChatAction.pin when pinned => Icons.push_pin_rounded,
+                  ChatAction.exclude when excluded =>
+                    Icons.add_circle_outline_rounded,
+                  _ => action.icon,
+                }, size: 23),
               ),
               title: Text(
-                context.tr(action.label(pinned: pinned)),
+                context.tr(action.label(pinned: pinned, excluded: excluded)),
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
-                  color: switch (action) {
-                    ChatAction.pin => const Color(0xFF1D2026),
-                    ChatAction.delete => action.iconColor,
-                    ChatAction.details => const Color(0xFF14274C),
-                  },
+                  color: action == ChatAction.delete
+                      ? action.iconColor
+                      : const Color(0xFF1D2026),
                 ),
               ),
               onTap: () => Navigator.pop(context, action),
@@ -183,12 +212,7 @@ class _SelectedChat extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            ChatPhoto(
-              source: thread.avatarImage,
-              width: 35,
-              height: 35,
-              radius: 20,
-            ),
+            ChatAvatar(source: thread.avatarImage, size: 35),
             const SizedBox(width: 9),
             Expanded(
               child: Column(
@@ -218,9 +242,9 @@ class _SelectedChat extends StatelessWidget {
                     controller.previewFor(thread, language),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF555F71),
+                    style: chatPreviewStyle(
+                      const TextStyle(fontSize: 12, color: Color(0xFF555F71)),
+                      excluded: controller.isPreviewExcluded(thread),
                     ),
                   ),
                 ],
@@ -244,7 +268,10 @@ class _SelectedChat extends StatelessWidget {
                 ),
                 if (unread > 0) ...[
                   const SizedBox(height: 4),
-                  ChatUnreadBadge(count: unread),
+                  ChatUnreadBadge(
+                    count: unread,
+                    excluded: controller.isExcluded(thread),
+                  ),
                 ],
               ],
             ),
@@ -280,84 +307,6 @@ Future<bool> confirmChatDeletion(
             child: Text(context.tr(AppText.deleteChat)),
           ),
         ],
-      ),
-    ) ??
-    false;
-
-Future<bool> showChatDetails(
-  BuildContext context,
-  ChatThread thread,
-  ChatInboxController controller,
-) async =>
-    await showModalBottomSheet<bool>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      backgroundColor: const Color(0xFFF8F9FC),
-      builder: (context) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                context.tr(AppText.chatDetails),
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  ChatPhoto(source: thread.productImage, width: 88, height: 64),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.tr(thread.title),
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(thread.sellerName),
-                        Text(thread.priceLabel(context.appLanguage)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const Divider(height: 24, color: Color(0xFFDFE3EC)),
-              ListTile(
-                dense: true,
-                minTileHeight: 38,
-                contentPadding: EdgeInsets.zero,
-                title: Text(context.tr(AppText.messages)),
-                trailing: Text('${controller.messagesFor(thread).length}'),
-              ),
-              ListTile(
-                dense: true,
-                minTileHeight: 38,
-                contentPadding: EdgeInsets.zero,
-                title: Text(context.tr(AppText.unread)),
-                trailing: Text('${controller.unreadFor(thread)}'),
-              ),
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                onPressed: () => Navigator.pop(context, true),
-                icon: const Icon(Icons.chat_bubble_outline_rounded),
-                label: Text(context.tr(AppText.openChat)),
-              ),
-            ],
-          ),
-        ),
       ),
     ) ??
     false;

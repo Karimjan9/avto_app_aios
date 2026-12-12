@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'chat/chat_controller.dart';
 import 'chat/chat_data.dart';
+import 'chat/preview_catalog.dart';
 import 'cart/cart_controller.dart';
 import 'commerce/commerce_api.dart';
 import 'commerce/commerce_text.dart';
@@ -40,23 +40,20 @@ import 'screens/live_cart.dart';
 import 'search/marketplace_search_controller.dart';
 import 'seller/seller_api.dart';
 import 'seller/seller_controller.dart';
+import 'seller/seller_text.dart';
 import 'settings/language_controller.dart';
 import 'settings/filter_store.dart';
 import 'widgets/category_switch.dart';
 import 'widgets/floating_navigation.dart';
 import 'widgets/glass_surface.dart';
 import 'widgets/line_icon.dart';
-import 'widgets/marketplace_icon.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
     const MainApp(
       showLiveListings: true,
-      previewChats: bool.fromEnvironment(
-        'CHAT_PREVIEW',
-        defaultValue: kDebugMode,
-      ),
+      previewChats: bool.fromEnvironment('CHAT_PREVIEW'),
     ),
   );
 }
@@ -204,7 +201,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     unawaited(_myVehicle.load());
     _commerce =
         widget.commerceApi ?? CommerceApi(baseUrl: _api.baseUri.toString());
-    _liveChat = LiveChatController(api: _commerce);
+    _liveChat = LiveChatController(
+      api: _commerce,
+      sellers: SellerApi(api: _api),
+    );
     _liveCart = LiveCartController(api: _commerce, catalog: _api);
     if (widget.showLiveListings) {
       unawaited(_commerce.restoreSession());
@@ -273,43 +273,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> _openProductChat(CartLine line) async {
-    final seller = CartController.sellers.firstWhere(
-      (seller) => seller.id == line.product.sellerId,
-    );
-    final thread = await _chatInbox.listingThread(
-      id: seller.isPrivate ? 'cart-${line.id}-${seller.id}' : line.id,
-      title: line.product.title,
-      category: ChatListingCategory.parts,
-      productImage: line.product.image,
-      avatarImage: seller.isPrivate
-          ? 'assets/images/chats/aziz.jpg'
-          : 'assets/images/chats/autoparts.jpg',
-      sellerName: seller.name,
-      price: line.product.price,
-    );
-    if (!mounted) return;
-    _chatInbox.markRead(thread);
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            ChatConversationPage(thread: thread, controller: _chatInbox),
-      ),
-    );
-  }
+  Future<void> _openProductChat(CartLine line) =>
+      _openPreviewChat(previewProduct(line.product));
 
-  Future<void> _openCarChat(CartSavedCar car) async {
-    final thread = await _chatInbox.listingThread(
-      id: car.id,
-      title: car.title,
-      category: ChatListingCategory.vehicles,
-      productImage: car.image,
-      avatarImage: car.id == 'cobalt'
-          ? 'assets/images/chats/aziz.jpg'
-          : 'assets/images/chats/timur.jpg',
-      sellerName: car.seller,
-      price: car.price,
-    );
+  Future<void> _openCarChat(CartSavedCar car) => _openPreviewChat(
+    sampleChatThreads.firstWhere((thread) => thread.id == car.id),
+  );
+
+  Future<void> _openPreviewChat(ChatThread listing) async {
+    final thread = await _chatInbox.listingThread(listing);
     if (!mounted) return;
     _chatInbox.markRead(thread);
     Navigator.of(context).push(
@@ -418,7 +390,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget _myVehicleCard() =>
       MyVehicleCard(controller: _myVehicle, onTap: _showMyVehicle);
 
-  void _openSeller(Listing listing) {
+  Future<void> _openChatSeller(
+    BuildContext chatContext,
+    Listing snapshot,
+  ) async {
+    final revision = _commerce.sessionRevision;
+    final listing = await SellerApi(api: _api).resolveChatListing(snapshot);
+    if (!mounted ||
+        !chatContext.mounted ||
+        _commerce.sessionRevision != revision ||
+        ModalRoute.of(chatContext)?.isCurrent != true) {
+      return;
+    }
+    if (listing == null) {
+      ScaffoldMessenger.of(chatContext).showSnackBar(
+        SnackBar(content: Text(SellerText.unavailable.of(chatContext))),
+      );
+      return;
+    }
+    _openSeller(listing, excludeListingId: snapshot.id);
+  }
+
+  void _openSeller(Listing listing, {int? excludeListingId}) {
     final id = listing.businessId ?? listing.sellerId;
     if (id == null || id <= 0) return;
     final controller = SellerProfileController(
@@ -431,6 +424,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       MaterialPageRoute<void>(
         builder: (_) => SellerProfilePage(
           controller: controller,
+          excludeListingId: excludeListingId,
           disposeController: true,
           favorites: _marketSearch,
           ensureAuthenticated: _ensureAuthenticated,
@@ -473,6 +467,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               thread: thread,
               ensureAuthenticated: _ensureAuthenticated,
               onOpenListing: _openListing,
+              onOpenSeller: _openChatSeller,
             ),
           ),
         ),
@@ -808,38 +803,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     },
   );
 
-  Widget _header() => GlassSurface(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 58),
-      child: Row(
-        children: [
-          _HeaderButton(
-            label: context.tr(AppText.filters),
-            icon: LineIconType.filter,
-            count: _marketFilters.copyWith(category: _category).activeCount,
-            onPressed: _showFilters,
+  Widget _header() => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 58),
+    child: Row(
+      children: [
+        _HeaderButton(
+          label: context.tr(AppText.filters),
+          icon: LineIconType.filter,
+          count: _marketFilters.copyWith(category: _category).activeCount,
+          onPressed: _showFilters,
+        ),
+        Expanded(
+          child: CategorySwitch(
+            value: _category,
+            compact: true,
+            onChanged: (value) {
+              setState(() {
+                _category = value;
+                _marketFilters = _marketFilters.copyWith(category: value);
+              });
+              _marketSearch.updateFilters(_marketFilters);
+              _rememberFilters();
+            },
           ),
-          Expanded(
-            child: CategorySwitch(
-              value: _category,
-              compact: true,
-              onChanged: (value) {
-                setState(() {
-                  _category = value;
-                  _marketFilters = _marketFilters.copyWith(category: value);
-                });
-                _marketSearch.updateFilters(_marketFilters);
-                _rememberFilters();
-              },
-            ),
-          ),
-          _HeaderButton(
-            label: context.tr(AppText.search),
-            icon: LineIconType.search,
-            onPressed: _openSearch,
-          ),
-        ],
-      ),
+        ),
+        _HeaderButton(
+          label: context.tr(AppText.search),
+          icon: LineIconType.search,
+          onPressed: _openSearch,
+        ),
+      ],
     ),
   );
 
@@ -848,6 +841,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           controller: _liveChat,
           ensureAuthenticated: _ensureAuthenticated,
           onOpenListing: _openListing,
+          onOpenSeller: _openChatSeller,
         )
       : ChatsSection(controller: _chatInbox);
 
@@ -1042,14 +1036,11 @@ class _HeaderButton extends StatelessWidget {
       icon: Stack(
         clipBehavior: Clip.none,
         children: [
-          if (icon == LineIconType.filter)
-            const _FilterButtonIcon()
-          else
-            MarketplaceIcon(icon, size: 23),
+          LineIcon(icon, size: 28, color: const Color(0xFF292B33)),
           if (count > 0)
             Positioned(
-              top: -2,
-              right: -3,
+              top: -6,
+              right: -6,
               child: Container(
                 constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
                 padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -1070,39 +1061,6 @@ class _HeaderButton extends StatelessWidget {
             ),
         ],
       ),
-    ),
-  );
-}
-
-class _FilterButtonIcon extends StatelessWidget {
-  const _FilterButtonIcon();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 34,
-    height: 34,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      gradient: const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFAFFFFFF), Color(0xF0F1F2F5), Color(0xD9E9ECF1)],
-        stops: [0, .55, 1],
-      ),
-      border: Border.all(color: const Color(0xE6FFFFFF)),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x1A6B7280),
-          blurRadius: 9,
-          offset: Offset(0, 3),
-        ),
-      ],
-    ),
-    child: const LineIcon(
-      LineIconType.filter,
-      size: 18,
-      color: Color(0xFF5D6469),
     ),
   );
 }
